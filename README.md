@@ -263,3 +263,22 @@ docker run --rm -v "C:/dev/shedsafe:/work" -w /work python:3.12-slim sh -c "pip 
 | Predict a worker going offline 30 s ahead | Predict the master failing (it is assumed to be on UPS) |
 | Classify on the CPU with ONNX Runtime | Use a GPU |
 | Check that every image is labelled exactly once | Guarantee the same results on other hardware |
+
+---
+
+## 📚 References
+
+1. Krizhevsky, A. (2009). *Learning multiple layers of features from tiny images*. Technical report, University of Toronto.
+2. Breiman, L. (2001). Random forests. *Machine Learning*, 45(1), 5–32.
+3. Pedregosa, F. et al. (2011). Scikit-learn: Machine learning in Python. *JMLR*, 12.
+4. Tuli, S., Casale, G. and Jennings, N. R. (2022). PreGAN: Preemptive migration prediction network for proactive fault-tolerant edge computing. *IEEE INFOCOM 2022*.
+5. Smith, L. N. and Topin, N. (2019). Super-convergence: Very fast training of neural networks using large learning rates. *SPIE Artificial Intelligence and Machine Learning for Multi-Domain Operations Applications*.
+6. Ioffe, S. and Szegedy, C. (2015). Batch normalization: Accelerating deep network training by reducing internal covariate shift. *ICML 2015*.
+
+---
+
+<div align="center">
+
+**ShedSafe** · Bahria University
+
+</div>
