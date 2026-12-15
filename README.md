@@ -251,3 +251,15 @@ docker run --rm -v "C:/dev/shedsafe:/work" -w /work python:3.12-slim sh -c "pip 
 | Python on the PC could not run the project's packages | Windows Application Control blocks unsigned programs | Everything runs in Docker containers |
 | Each training try reinstalled PyTorch | A fresh container every time | Built one training image with PyTorch installed once |
 | Training speed was unknown | CPU only, no GPU | Timed three model sizes first and picked the one that fits in about 2 hours |
+
+---
+
+## 🎯 Scope and limits
+
+| We do | We do not |
+|---|---|
+| Run 5 worker nodes as Docker containers on one laptop | Use real separate computers |
+| Simulate load-shedding, battery drain and outages | Cut real power |
+| Predict a worker going offline 30 s ahead | Predict the master failing (it is assumed to be on UPS) |
+| Classify on the CPU with ONNX Runtime | Use a GPU |
+| Check that every image is labelled exactly once | Guarantee the same results on other hardware |
