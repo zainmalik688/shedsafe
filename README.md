@@ -239,3 +239,15 @@ Run the tests:
 ```powershell
 docker run --rm -v "C:/dev/shedsafe:/work" -w /work python:3.12-slim sh -c "pip install -q -r requirements.txt pytest httpx && python -m pytest -q tests"
 ```
+
+---
+
+## 🧗 Difficulties faced
+
+| Problem | Cause | Fix |
+|---|---|---|
+| The CIFAR-10 download stopped at 0.5% | The original university server hardly responded | Switched to the official copy on Hugging Face; the script checks the image and class counts |
+| The first CNN would end near 76–78% | Too small (32 filters) and too few epochs (8) for the 80%+ target | Wider model (48 filters), random crops, one-cycle learning rate, 30 epochs |
+| Python on the PC could not run the project's packages | Windows Application Control blocks unsigned programs | Everything runs in Docker containers |
+| Each training try reinstalled PyTorch | A fresh container every time | Built one training image with PyTorch installed once |
+| Training speed was unknown | CPU only, no GPU | Timed three model sizes first and picked the one that fits in about 2 hours |
