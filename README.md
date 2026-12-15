@@ -197,3 +197,13 @@ shedsafe/
 ```
 
 Files for the power simulator, the failure predictor and the experiments are added in the week they are built.
+
+---
+
+## 🗂️ Dataset
+
+| Dataset | Download | Licence |
+|---|---|---|
+| **CIFAR-10** (Krizhevsky, 2009): 60,000 colour images of 32×32 pixels in 10 classes (50,000 training, 10,000 test) | Official copy on Hugging Face, `uoft-cs/cifar10`. `train_cnn.py` downloads it and checks the counts | No formal licence; free for research use |
+
+The training script refuses the data unless it has exactly 50,000 training and 10,000 test images with the same number in every class.
