@@ -4,7 +4,8 @@
 
 Label: the worker goes offline within the next 30 simulated minutes. It is taken from the
 power timeline, which the master never sees. Runs are split by seed, so no run is in two
-sets: 14 runs to train, 3 to choose the model and its threshold, 3 for the final test.
+sets: the last run is the final test, the one before it chooses the model and its threshold,
+and all earlier runs train.
 """
 import csv
 import glob
@@ -71,11 +72,11 @@ def best_threshold(y, probability):
 
 def main():
     runs = sorted((load_run(folder) for folder in glob.glob(os.path.join(LOGS, "data-*-seed*"))), key=lambda r: r[0])
-    if len(runs) != 20:
-        sys.exit(f"Expected 20 data runs, found {len(runs)}")
+    if len(runs) < 4:
+        sys.exit(f"Need at least 4 data runs, found {len(runs)}")
     joined = lambda part: [np.concatenate(a) for a in zip(*[r[1:] for r in part])]  # noqa: E731
     (x_train, y_train, _), (x_val, y_val, _), (x_test, y_test, rule_test) = (
-        joined(runs[:14]), joined(runs[14:17]), joined(runs[17:]))
+        joined(runs[:-2]), joined(runs[-2:-1]), joined(runs[-1:]))
     print(f"heartbeats: train {len(y_train)}, validation {len(y_val)}, test {len(y_test)}; "
           f"share going offline within {HORIZON_MIN} min: {y_train.mean():.3f}")
 
