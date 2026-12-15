@@ -53,7 +53,7 @@ def test_saved_progress_survives_a_release():
     assert job.tasks_of("w2") == [0]
 
 
-def make_client(strategy="S1"):
+def make_client(strategy="S1", predictor=None):
     """Import the master app against a small temporary labels file."""
     folder = tempfile.mkdtemp()
     labels_path = os.path.join(folder, "labels.npy")
@@ -62,7 +62,7 @@ def make_client(strategy="S1"):
     import main
     from fastapi.testclient import TestClient
 
-    main.reset(250, 100, np.arange(250) % 10, strategy=strategy, log_dir=folder)
+    main.reset(250, 100, np.arange(250) % 10, strategy=strategy, log_dir=folder, predictor=predictor)
     return TestClient(main.app), main, folder
 
 
@@ -167,3 +167,23 @@ def test_only_s1_asks_workers_for_periodic_checkpoints():
     assert client.get("/run").json()["checkpoint_every_s"] == 20
     client, _, _ = make_client("S0")
     assert client.get("/run").json()["checkpoint_every_s"] is None
+
+
+class FixedModel:
+    """Stands in for the trained predictor: always gives the same risk."""
+
+    def __init__(self, risk):
+        self.risk = risk
+
+    def predict_proba(self, rows):
+        assert len(rows[0]) == 8  # the eight features
+        return np.array([[1 - self.risk, self.risk]])
+
+
+def test_predictor_moves_work_only_when_risk_reaches_the_threshold():
+    for risk, expected in ((0.39, "run"), (0.4, "migrate")):
+        client, main, folder = make_client("S3", {"model": FixedModel(risk), "threshold": 0.4})
+        task = client.post("/tasks/next", json={"worker": "worker-1"}).json()
+        assert beat(client, "worker-1", grid_on=True, task_id=task["task_id"]).json()["action"] == expected
+    with open(os.path.join(folder, "heartbeats.csv")) as f:
+        assert f.read().splitlines()[-1].endswith(",0.4")  # the risk is logged with each heartbeat
