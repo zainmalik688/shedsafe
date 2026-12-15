@@ -38,9 +38,28 @@ def load_job():
     reset(len(labels), TASK_SIZE, labels)
 
 
+class WorkerRequest(BaseModel):
+    worker: str = Field(min_length=1, max_length=40)
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.post("/tasks/next")
+def next_task(body: WorkerRequest):
+    with lock:
+        job = state["job"]
+        if job.finished:
+            return {"status": "done"}
+        task_id = job.next_task(body.worker)
+        if task_id is None:
+            return {"status": "wait"}
+        if state["started_at"] is None:
+            state["started_at"] = time.monotonic()
+        start, end = job.tasks[task_id]
+        return {"status": "task", "task_id": task_id, "start": start, "end": end}
 
 
 load_job()  # fails at startup if the labels file is missing, never later
