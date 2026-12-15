@@ -24,6 +24,7 @@ TASK_SIZE = int(os.environ.get("TASK_SIZE", "100"))
 STRATEGY = os.environ.get("STRATEGY", "S1")  # S0 none, S1 periodic checkpoints, S2 battery rule, S3 predictor
 SEED = int(os.environ.get("SEED", "0"))
 SCENARIO = os.environ.get("SCENARIO", "normal")
+VIEWS = int(os.environ.get("VIEWS", "1"))  # test-time augmentation views per image (work per task)
 RUN_NAME = os.environ.get("RUN_NAME") or datetime.now(timezone.utc).strftime("run_%Y%m%d-%H%M%S")
 
 OFFLINE_AFTER_S = 6  # 3 missed heartbeats of 2 s
@@ -151,7 +152,8 @@ def health():
 @app.get("/run")
 def run_info():
     return {
-        "seed": SEED, "scenario": SCENARIO, "strategy": state["strategy"], "clock_start": state["clock_start"],
+        "seed": SEED, "scenario": SCENARIO, "strategy": state["strategy"], "views": VIEWS,
+        "clock_start": state["clock_start"],
         "checkpoint_every_s": CHECKPOINT_EVERY_S if state["strategy"] == "S1" else None,
     }
 
@@ -270,7 +272,7 @@ def summary():
         accuracy = round(results.accuracy(state["true_labels"]), 4)
     return {
         "run": os.path.basename(state["run_dir"]),
-        "strategy": state["strategy"], "seed": SEED, "scenario": SCENARIO,
+        "strategy": state["strategy"], "seed": SEED, "scenario": SCENARIO, "views": VIEWS,
         "finished": job.finished,
         "tasks_total": len(job.tasks),
         "tasks_done": len(job.done),

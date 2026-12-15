@@ -100,7 +100,7 @@ def run_task(pool, images, task, run, power, status):
                 print(f"{WORKER_ID}: moved task {task_id} away before the power fails", flush=True)
                 return
             started = time.monotonic()
-            labels = classify(pool, np.asarray(images[pos:min(pos + BATCH, end)]), PROCESSES)
+            labels = classify(pool, np.asarray(images[pos:min(pos + BATCH, end)]), PROCESSES, run["views"])
             unsaved += labels
             pos += len(labels)
             with status.lock:
@@ -129,7 +129,7 @@ def main():
     power, status = Power(run), Status()
     threading.Thread(target=heartbeat_loop, args=(power, status), daemon=True).start()
     pool, done = None, 0
-    print(f"{WORKER_ID}: started, strategy {run['strategy']}, seed {run['seed']}, {run['scenario']} scenario", flush=True)
+    print(f"{WORKER_ID}: started, strategy {run['strategy']}, seed {run['seed']}, {run['scenario']} scenario, {run['views']} views", flush=True)
     while True:
         if not power.now()["online"]:
             if pool is not None:  # power cut: the processes and everything in memory are gone
