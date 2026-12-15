@@ -1,5 +1,6 @@
 """Master node: hands out tasks, watches worker heartbeats and applies the recovery strategy."""
 import csv
+import html
 import json
 import os
 import re
@@ -11,6 +12,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "simulator"))
@@ -312,6 +314,30 @@ def summary():
         "check": results.check(),
         "accuracy": accuracy,
     }
+
+
+def worker_row(name, w, now):
+    cells = [html.escape(name), "online" if w["online"] else "OFFLINE", "grid" if w["grid_on"] else "battery",
+             f"{w['battery']:.0f}%", "-" if w["task_id"] is None else w["task_id"], w["unsaved"],
+             "-" if w["risk"] is None else f"{w['risk']:.2f}", f"{now - w['last_seen']:.0f} s"]
+    return "<tr>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>"
+
+
+@app.get("/", response_class=HTMLResponse)
+def dashboard():
+    """A plain page that reloads every 2 seconds: job progress and each worker's power."""
+    with lock:
+        s = summary()
+        now = time.monotonic()
+        rows = "".join(worker_row(name, w, now) for name, w in sorted(state["workers"].items()))
+    facts = "".join(f"<tr><th>{k}</th><td>{html.escape(str(s[k]))}</td></tr>" for k in (
+        "run", "strategy", "scenario", "seed", "views", "tasks_done", "tasks_total", "elapsed_s", "lost_images",
+        "checkpoints", "offline_events", "migrations", "check", "accuracy"))
+    return f"""<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="2">
+<title>ShedSafe</title><style>body{{font-family:sans-serif;margin:2em}}table{{border-collapse:collapse;margin-bottom:1.5em}}
+td,th{{border:1px solid #ccc;padding:4px 10px;text-align:left}}</style></head><body><h1>ShedSafe</h1>
+<table>{facts}</table><table><tr><th>Worker</th><th>State</th><th>Power</th><th>Battery</th><th>Task</th>
+<th>Unsaved</th><th>Risk (S3)</th><th>Last heartbeat</th></tr>{rows}</table></body></html>"""
 
 
 @app.get("/status")
