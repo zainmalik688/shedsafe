@@ -42,10 +42,10 @@ In Pakistan, load-shedding switches the power off on a schedule, and a computer 
 
 ShedSafe runs a big job on several worker nodes and protects it from power cuts:
 
-- 🧩 a **master** splits the job (10,000 CIFAR-10 images) into 100 small tasks and hands them out;
+- 🧩 a **master** splits the job (10,000 CIFAR-10 images) into 20 tasks of 500 images and hands them out;
 - ⚙️ each of the **5 workers** classifies its images in parallel with **4 processes**;
 - 🔌 a **power simulator** switches workers off by load-shedding schedule, battery drain and random outages;
-- 🔮 a **random forest** on the master predicts which worker will go offline in the next 30 seconds, and the master **moves that worker's saved progress** to a safer worker in time.
+- 🔮 a **random forest** on the master predicts which worker will go offline in the next 30 seconds (30 simulated minutes), and the master **moves that worker's saved progress** to a safer worker in time.
 
 Every node is a Docker container, so the whole system runs on **one laptop**.
 
@@ -64,19 +64,23 @@ Every node is a Docker container, so the whole system runs on **one laptop**.
 
 | Week | Part | Status | Details |
 |:---:|---|:---:|---|
-| 1 | Job split into tasks, one worker per task | ✅ | 100 tasks of 100 images; tested |
-| 1 | Exactly-once check of the labels | ✅ | Counts missing and duplicate images; tested |
-| 1 | Master API | ✅ | FastAPI; 9 tests pass, including a full job and bad requests |
-| 1 | CNN model for the workers | 🟡 | Training now (30 epochs); see [Results](#-results) |
-| 1 | Worker with 4 processes | 🟡 | Written, image builds; full run waits for the model |
-| 1 | Docker Compose cluster (master + 5 workers) | 🟡 | Config checked; full run waits for the model |
-| 2 | Power simulator (schedules, battery, outages) | ⬜ | |
-| 2 | Heartbeats and checkpoints | ⬜ | Heartbeat every 2 s, offline after 3 missed |
-| 2 | Strategies S0, S1, S2 | ⬜ | |
-| 3 | Failure predictor and strategy S3 | ⬜ | Random forest vs logistic regression |
-| 4 | Experiments, dashboard, report | ⬜ | 3 scenarios × 4 strategies × 5 seeds |
+| 1 | Job split into tasks, one worker per task | ✅ | 20 tasks of 500 images; tested |
+| 1 | Exactly-once check of the labels | ✅ | Every cluster run so far: 10,000 labelled, 0 missing, 0 duplicates |
+| 1 | Master API | ✅ | FastAPI; 35 tests in total pass |
+| 1 | CNN model for the workers | ✅ | **90.9% test accuracy**, the same in PyTorch and ONNX |
+| 1 | Worker with 4 processes | ✅ | 5 workers labelled all 10,000 images in 9 s with no power cuts |
+| 1 | Docker Compose cluster (master + 5 workers) | ✅ | Runs on one laptop |
+| 2 | Power simulator (schedules, battery, outages) | ✅ | Same seed = same cuts for every strategy; 10 tests |
+| 2 | Heartbeats and offline detection | ✅ | Every 2 s, offline after 3 missed; checked under heavy cuts |
+| 2 | Checkpoints and strategies S0, S1, S2 | ✅ | S1 and S2 checked on the cluster under heavy cuts; S0 runs in the main batch |
+| 3 | Failure predictor and strategy S3 | 🟡 | Code and tests done; the heartbeat data is being recorded now |
+| 4 | Experiments (3 scenarios × 4 strategies × 5 seeds, speedup) | 🟡 | Runner and analysis written; they run after the predictor |
+| 4 | Live dashboard | ✅ | http://127.0.0.1:8100/ reloads every 2 s; tested |
 
-**Change from the proposal:** none in scope so far. The CIFAR-10 files come from the official copy on Hugging Face, because the original download server did not respond.
+**Changes from the proposal:**
+- The CIFAR-10 files come from the official copy on Hugging Face, because the original download server did not respond.
+- Each worker classifies every image **40 times** (shifted and mirrored copies) and averages the answers. Without this, the whole job took 9 seconds, far too short to meet a single power cut. It also raised the accuracy from 90.9% to 92.45%.
+- Time is scaled: **1 real second = 1 simulated minute**, so a 6-minute run covers 6 hours of load-shedding.
 
 ---
 
@@ -107,12 +111,11 @@ flowchart TB
     classDef done fill:#16a34a,stroke:#14532d,color:#ffffff
     classDef running fill:#d97706,stroke:#78350f,color:#ffffff
     classDef planned fill:#6b7280,stroke:#374151,color:#ffffff
-    class M done
-    class W1,W2,W3,W4,W5 running
-    class PS,FP planned
+    class M,W1,W2,W3,W4,W5,PS done
+    class FP running
 ```
 
-Green = done and tested, amber = written, waiting for the full run, grey = planned.
+Green = done and tested, amber = written and tested, waiting for its data.
 
 ### One task, step by step
 
@@ -123,38 +126,56 @@ sequenceDiagram
     participant P as 4 processes
     participant M as Master
     W->>M: POST /tasks/next
-    M-->>W: task 17 = images 1700 to 1799
-    W->>P: split the 100 images into 4 chunks
-    P-->>W: 100 labels (ONNX Runtime)
-    W->>M: POST /tasks/17/result
+    M-->>W: task 7 = images 3500 to 3999
+    loop every 10 images
+        W->>P: split them into 4 chunks
+        P-->>W: labels (ONNX Runtime)
+    end
+    W-)M: POST /heartbeat every 2 s (battery, grid, CPU, unsaved work)
+    M--)W: "run", or "migrate" if this worker is at risk
+    W->>M: POST /tasks/7/checkpoint (S1, every 20 s)
+    W->>M: POST /tasks/7/result
     M-->>W: accepted (checked: right worker, right count, labels 0 to 9)
 ```
 
 ### The four strategies (Weeks 2 and 3)
 
+When a worker is moved, its finished labels go to the master and the task continues on another worker from that point. A worker that dies keeps nothing: its unsaved labels are lost and redone.
+
 | Strategy | What happens when a worker loses power |
 |---|---|
 | **S0** No recovery state | The whole task starts again on another worker |
-| **S1** Periodic checkpoints | Progress is saved every 20 s; the task restarts from the last save |
-| **S2** Battery rule | Work is moved when the battery falls below 20% |
-| **S3** Predictive migration *(proposed)* | Work is moved when the random forest predicts "offline within 30 s" |
+| **S1** Periodic checkpoints | Progress is saved every 20 s; the task goes on from the last save |
+| **S2** Battery rule | Work is moved when the worker is on battery below 20% |
+| **S3** Predictive migration *(proposed)* | Work is moved when the predictor says "offline within 30 s" is likely |
 
 ---
 
 ## 📈 Results
 
-**The CNN is still training.** The validation accuracy so far (5,000 images held back from the training set):
+### The CNN
 
-| Epoch | Validation accuracy |
-|:---:|:---:|
-| 5 / 30 | 71.0% |
-| 10 / 30 | 81.9% |
-| 12 / 30 | 85.2% |
+| | Accuracy |
+|---|:---:|
+| Validation (5,000 training images held back), epoch 10 / 20 / 30 | 81.9% / 87.6% / 91.5% |
+| **Test** (10,000 images, used once at the end), PyTorch | **90.9%** |
+| Test, the exported ONNX model | 90.9% |
+| Test, whole cluster, 5 workers, no power cuts | 90.9% in 9 s |
+| Test, whole cluster, averaging 40 views per image | 92.45% |
 
 > [!NOTE]
-> The **test** set (10,000 images) is used **only once**, after training ends, so the final accuracy is not tuned on it. The final test accuracy and the full 5-worker run will be added here when they are measured.
+> The test set was used **only once** for the model, after training ended, so the accuracy is not tuned on it.
 
-Model: 3 blocks of two 3×3 convolutions (48, 96, 192 filters), batch norm, max pooling, global average pooling. Trained with random crops and flips, label smoothing and a one-cycle learning rate. The pixel normalisation is inside the model, so the workers cannot apply it differently.
+Model: 3 blocks of two 3×3 convolutions (48, 96, 192 filters), batch norm, max pooling, global average pooling. Trained with random crops and flips, label smoothing and a one-cycle learning rate for 30 epochs on the CPU. The pixel normalisation is inside the model, so the workers send raw pixels.
+
+### First runs under heavy power cuts (seed 0)
+
+| Run | Time | Outages | Images redone | Moved before a cut (not needed) | Missing / duplicates |
+|---|:---:|:---:|:---:|:---:|:---:|
+| S1, 100-image tasks | 367 s | 7 | 370 | 0 | 0 / 0 |
+| S2, 500-image tasks | 356 s | 7 | 560 | 6 (1) | 0 / 0 |
+
+These two runs only check that recovery works. The full comparison (60 runs) is being run now and will be added here.
 
 ---
 
@@ -162,12 +183,17 @@ Model: 3 blocks of two 3×3 convolutions (48, 96, 192 filters), batch norm, max 
 
 | Method | Path | What it does |
 |---|---|---|
+| `GET` | `/` | Live dashboard: job progress and each worker's power, battery, task and risk |
 | `GET` | `/health` | Says the master is up |
-| `POST` | `/tasks/next` | Gives a worker its next task, or says `wait` or `done` |
-| `POST` | `/tasks/{id}/result` | Takes a task's labels; refuses a wrong worker, a wrong count, labels outside 0–9 and a second copy |
-| `GET` | `/status` | Progress, time taken, tasks per worker, exactly-once check, accuracy |
+| `GET` | `/run` | The run settings every worker uses: strategy, seed, scenario, views, start time |
+| `POST` | `/heartbeat` | A worker's battery, grid, CPU and unsaved work; answers `run` or `migrate` |
+| `POST` | `/tasks/next` | Gives a worker its next task (or the rest of a moved one), or says `wait` or `done` |
+| `POST` | `/tasks/{id}/checkpoint` | Saves the labels finished so far (S1) |
+| `POST` | `/tasks/{id}/release` | Hands a task back, with its finished labels, before a power cut (S2, S3) |
+| `POST` | `/tasks/{id}/result` | Takes the rest of a task's labels; refuses a wrong worker, a wrong count, labels outside 0–9 and a second copy |
+| `GET` | `/status` | Progress, time, lost work, migrations, exactly-once check, accuracy |
 
-When the job ends, the master also writes the summary to `data/logs/run_<time>.json`.
+A worker with no heartbeat for 6 s is marked offline and its task goes back to the front of the queue. Each run writes `summary.json`, `heartbeats.csv` and `events.csv` to `data/logs/<run name>/`.
 
 ---
 
@@ -176,27 +202,30 @@ When the job ends, the master also writes the summary to `data/logs/run_<time>.j
 ```text
 shedsafe/
 ├── master/
-│   ├── main.py              API: give out tasks, take results, report status
-│   ├── scheduler.py         Splits the job into tasks and assigns them
-│   └── results.py           Stores labels, checks each image is labelled once
+│   ├── main.py              API, heartbeats, offline detection, strategies S0 to S3
+│   ├── scheduler.py         Splits the job into tasks, tracks progress and hand-backs
+│   ├── results.py           Stores labels, checks each image is labelled once
+│   └── features.py          The 8 predictor features, from a worker's heartbeats
 ├── worker/
-│   ├── worker.py            Asks for a task, classifies it, sends labels back
-│   └── classify.py          Classifies images with a pool of 4 processes
+│   ├── worker.py            Heartbeats, tasks in batches of 10, checkpoints, power cuts
+│   └── classify.py          Classifies with a pool of 4 processes, averaging shifted views
+├── simulator/
+│   └── power.py             Load-shedding schedule, battery and outages for each worker
 ├── ml/
 │   ├── cnn/train_cnn.py     Trains the CNN and exports it to ONNX
-│   └── requirements.txt     Packages for training only
-├── tests/
-│   ├── test_scheduler.py    Task queue and API tests
-│   └── test_exactly_once.py Results check tests
+│   ├── predictor/train_predictor.py   Trains and compares the failure predictors
+│   └── requirements.txt     Packages for training and charts only
+├── experiments/
+│   ├── run_experiments.py   Runs the data, main and speedup batches
+│   └── analyse.py           Makes the result tables and charts
+├── tests/                   35 tests: tasks, API, strategies, power, features, views
 ├── document/
 │   └── ShedSafe-Proposal.pdf
 ├── Dockerfile               One image for the master and the workers
 ├── requirements.txt         Packages for that image
 ├── docker-compose.yml       Master and 5 workers on one private network
-└── data/, ml/cnn/model/     Images, run logs and the trained model (never committed)
+└── data/, ml/*/model/       Images, run logs and trained models (never committed)
 ```
-
-Files for the power simulator, the failure predictor and the experiments are added in the week they are built.
 
 ---
 
@@ -220,18 +249,40 @@ Only **Docker Desktop** is needed. Everything else runs inside containers.
 docker run --rm -v "C:/dev/shedsafe:/work" -w /work python:3.12-slim sh -c "pip install -q -r ml/requirements.txt && python -u ml/cnn/train_cnn.py"
 ```
 
-**2. Start the master and the 5 workers.** The workers stop by themselves when the job is done:
+**2. Start the master and the 5 workers.** Choose the strategy (S0 to S3), the power-cut scenario (none, light, normal, heavy) and the seed. The workers stop by themselves when the job is done:
 
 ```powershell
-docker compose up --build
+$env:STRATEGY="S1"; $env:SCENARIO="normal"; $env:SEED="0"; $env:VIEWS="40"; $env:RUN_NAME="my-run"; docker compose up --build
 ```
 
-**3. See the result** at http://127.0.0.1:8100/status or in `data/logs/<run name>/summary.json`.
+**3. Watch it live** at http://127.0.0.1:8100/ and see the result at http://127.0.0.1:8100/status or in `data/logs/my-run/summary.json`.
 
 **4. Stop the cluster:**
 
 ```powershell
 docker compose down
+```
+
+**All experiments** (about 13 hours, the laptop must stay awake). Python 3 on the laptop is enough for the runner:
+
+```powershell
+python experiments/run_experiments.py data
+```
+
+```powershell
+docker run --rm -v "C:/dev/shedsafe:/work" -w /work python:3.12-slim sh -c "pip install -q -r requirements.txt && python ml/predictor/train_predictor.py"
+```
+
+```powershell
+python experiments/run_experiments.py main
+```
+
+```powershell
+python experiments/run_experiments.py speedup
+```
+
+```powershell
+docker run --rm -v "C:/dev/shedsafe:/work" -w /work python:3.12-slim sh -c "pip install -q -r requirements.txt matplotlib && python experiments/analyse.py"
 ```
 
 Run the tests:
@@ -251,6 +302,10 @@ docker run --rm -v "C:/dev/shedsafe:/work" -w /work python:3.12-slim sh -c "pip 
 | Python on the PC could not run the project's packages | Windows Application Control blocks unsigned programs | Everything runs in Docker containers |
 | Each training try reinstalled PyTorch | A fresh container every time | Built one training image with PyTorch installed once |
 | Training speed was unknown | CPU only, no GPU | Timed three model sizes first and picked the one that fits in about 2 hours |
+| Training slowed to hours per epoch | Other heavy containers on the laptop took the CPU, and the laptop slept | Waited; no other heavy jobs during the experiments |
+| The master could not start | Port 8000 was already used by another program | The master uses port 8100 on the laptop |
+| The whole job finished in 9 seconds | 10,000 small images are quick to classify | Each image is classified 40 times (shifted, mirrored) and averaged, so a run lasts about 6 minutes |
+| Strategy S1 never saved a checkpoint | A 100-image task finished in about 18 s, before the 20 s checkpoint | Tasks of 500 images (about 75 s), so S1 saves 3 to 4 times per task |
 
 ---
 
@@ -260,7 +315,8 @@ docker run --rm -v "C:/dev/shedsafe:/work" -w /work python:3.12-slim sh -c "pip 
 |---|---|
 | Run 5 worker nodes as Docker containers on one laptop | Use real separate computers |
 | Simulate load-shedding, battery drain and outages | Cut real power |
-| Predict a worker going offline 30 s ahead | Predict the master failing (it is assumed to be on UPS) |
+| Predict a worker going offline 30 s (30 simulated minutes) ahead | Predict the master failing (it is assumed to be on UPS) |
+| Count lost work from the last heartbeat (up to 2 s old) | Measure lost work exactly at the moment of the cut |
 | Classify on the CPU with ONNX Runtime | Use a GPU |
 | Check that every image is labelled exactly once | Guarantee the same results on other hardware |
 
