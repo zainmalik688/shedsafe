@@ -207,3 +207,35 @@ Files for the power simulator, the failure predictor and the experiments are add
 | **CIFAR-10** (Krizhevsky, 2009): 60,000 colour images of 32×32 pixels in 10 classes (50,000 training, 10,000 test) | Official copy on Hugging Face, `uoft-cs/cifar10`. `train_cnn.py` downloads it and checks the counts | No formal licence; free for research use |
 
 The training script refuses the data unless it has exactly 50,000 training and 10,000 test images with the same number in every class.
+
+---
+
+## 🚀 How to run
+
+Only **Docker Desktop** is needed. Everything else runs inside containers.
+
+**1. Train the model and prepare the images** (once, about 2 hours on a CPU):
+
+```powershell
+docker run --rm -v "C:/dev/shedsafe:/work" -w /work python:3.12-slim sh -c "pip install -q -r ml/requirements.txt && python -u ml/cnn/train_cnn.py"
+```
+
+**2. Start the master and the 5 workers.** The workers stop by themselves when the job is done:
+
+```powershell
+docker compose up --build
+```
+
+**3. See the result** at http://127.0.0.1:8000/status or in the newest `data/logs/run_*.json`.
+
+**4. Stop the cluster:**
+
+```powershell
+docker compose down
+```
+
+Run the tests:
+
+```powershell
+docker run --rm -v "C:/dev/shedsafe:/work" -w /work python:3.12-slim sh -c "pip install -q -r requirements.txt pytest httpx && python -m pytest -q tests"
+```
