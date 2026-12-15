@@ -1,0 +1,4 @@
+data/
+ml/cnn/model/
+__pycache__/
+.venv/
