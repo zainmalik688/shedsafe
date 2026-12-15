@@ -168,3 +168,32 @@ Model: 3 blocks of two 3×3 convolutions (48, 96, 192 filters), batch norm, max 
 | `GET` | `/status` | Progress, time taken, tasks per worker, exactly-once check, accuracy |
 
 When the job ends, the master also writes the summary to `data/logs/run_<time>.json`.
+
+---
+
+## 📁 Files
+
+```text
+shedsafe/
+├── master/
+│   ├── main.py              API: give out tasks, take results, report status
+│   ├── scheduler.py         Splits the job into tasks and assigns them
+│   └── results.py           Stores labels, checks each image is labelled once
+├── worker/
+│   ├── worker.py            Asks for a task, classifies it, sends labels back
+│   └── classify.py          Classifies images with a pool of 4 processes
+├── ml/
+│   ├── cnn/train_cnn.py     Trains the CNN and exports it to ONNX
+│   └── requirements.txt     Packages for training only
+├── tests/
+│   ├── test_scheduler.py    Task queue and API tests
+│   └── test_exactly_once.py Results check tests
+├── document/
+│   └── ShedSafe-Proposal.pdf
+├── Dockerfile               One image for the master and the workers
+├── requirements.txt         Packages for that image
+├── docker-compose.yml       Master and 5 workers on one private network
+└── data/, ml/cnn/model/     Images, run logs and the trained model (never committed)
+```
+
+Files for the power simulator, the failure predictor and the experiments are added in the week they are built.
