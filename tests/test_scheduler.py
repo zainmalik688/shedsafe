@@ -39,3 +39,44 @@ def test_job_is_finished_when_all_tasks_are_done():
         task_id = job.next_task(worker)
         job.complete(task_id, worker)
     assert job.finished
+
+
+def make_client():
+    """Import the master app against a small temporary labels file."""
+    folder = tempfile.mkdtemp()
+    labels_path = os.path.join(folder, "labels.npy")
+    np.save(labels_path, np.arange(250) % 10)
+    os.environ.update(LABELS_PATH=labels_path, LOG_DIR=folder, TASK_SIZE="100")
+    import main
+    from fastapi.testclient import TestClient
+
+    main.LOG_DIR = folder
+    main.reset(250, 100, np.arange(250) % 10)
+    return TestClient(main.app), folder
+
+
+def test_api_runs_a_whole_job_and_reports_accuracy():
+    client, folder = make_client()
+    while True:
+        reply = client.post("/tasks/next", json={"worker": "w1"}).json()
+        if reply["status"] == "done":
+            break
+        labels = [i % 10 for i in range(reply["start"], reply["end"])]
+        assert client.post(f"/tasks/{reply['task_id']}/result", json={"worker": "w1", "labels": labels}).status_code == 200
+    status = client.get("/status").json()
+    assert status["finished"] and status["accuracy"] == 1.0
+    assert status["check"] == {"labelled": 250, "missing": 0, "duplicates": 0}
+    assert any(name.startswith("run_") for name in os.listdir(folder))
+
+
+def test_api_rejects_duplicate_wrong_worker_and_bad_labels():
+    client, _ = make_client()
+    task = client.post("/tasks/next", json={"worker": "w1"}).json()
+    url = f"/tasks/{task['task_id']}/result"
+    good = [0] * 100
+    assert client.post(url, json={"worker": "w2", "labels": good}).status_code == 409
+    assert client.post(url, json={"worker": "w1", "labels": [0] * 99}).status_code == 422
+    assert client.post(url, json={"worker": "w1", "labels": [10] * 100}).status_code == 422
+    assert client.post(url, json={"worker": "w1", "labels": good}).status_code == 200
+    assert client.post(url, json={"worker": "w1", "labels": good}).status_code == 409
+    assert client.post("/tasks/99/result", json={"worker": "w1", "labels": good}).status_code == 404
