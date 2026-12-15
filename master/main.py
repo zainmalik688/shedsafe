@@ -1,54 +1,174 @@
-"""Master node: hands out tasks, collects results and reports job status."""
+"""Master node: hands out tasks, watches worker heartbeats and applies the recovery strategy."""
+import csv
 import json
 import os
+import re
+import sys
 import threading
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import numpy as np
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from results import Results
-from scheduler import Job
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "simulator"))
+from power import SIM_MINUTES_PER_SECOND, build_timeline  # noqa: E402
+from results import Results  # noqa: E402
+from scheduler import Job  # noqa: E402
 
 LABELS_PATH = os.environ.get("LABELS_PATH", "/data/cifar10/test_labels.npy")
 LOG_DIR = os.environ.get("LOG_DIR", "/data/logs")
 TASK_SIZE = int(os.environ.get("TASK_SIZE", "100"))
+STRATEGY = os.environ.get("STRATEGY", "S1")  # S0 none, S1 periodic checkpoints, S2 battery rule, S3 predictor
+SEED = int(os.environ.get("SEED", "0"))
+SCENARIO = os.environ.get("SCENARIO", "normal")
+RUN_NAME = os.environ.get("RUN_NAME") or datetime.now(timezone.utc).strftime("run_%Y%m%d-%H%M%S")
 
-app = FastAPI(title="ShedSafe master")
-lock = threading.Lock()  # FastAPI runs these endpoints in a thread pool
+OFFLINE_AFTER_S = 6  # 3 missed heartbeats of 2 s
+CHECKPOINT_EVERY_S = 20  # S1 only
+LOW_BATTERY = 20  # S2: move work when on battery below this percent
+UNNEEDED_WINDOW_MIN = 60  # a migration was unnecessary if the worker stayed online this long after it
+TIMELINE_MINUTES = 48 * 60
+STRATEGIES = ("S0", "S1", "S2", "S3")
+
+lock = threading.Lock()  # FastAPI runs the endpoints in a thread pool
 state = {}
 
 
-def reset(total_images, task_size, true_labels=None):
+def worker_number(name):
+    match = re.search(r"(\d+)$", name)
+    return int(match.group(1)) if match else None
+
+
+def reset(total_images, task_size, true_labels=None, strategy=STRATEGY, log_dir=None):
     """Start a new job. Also used by the tests."""
+    if strategy not in STRATEGIES:
+        raise ValueError(f"Unknown strategy {strategy}")
+    run_dir = log_dir or os.path.join(LOG_DIR, RUN_NAME)
+    os.makedirs(run_dir, exist_ok=True)
     state.update(
         job=Job(total_images, task_size),
         results=Results(total_images),
         true_labels=true_labels,
+        strategy=strategy,
+        run_dir=run_dir,
+        clock_start=time.time(),  # simulated minute 0 for every worker
         started_at=None,
         finished_at=None,
         per_worker={},
+        workers={},  # worker -> last heartbeat details
+        counts={"lost_images": 0, "checkpoints": 0, "checkpoint_images": 0, "offline_events": 0},
+        migrations=[],  # (simulated minute, worker)
+        timelines={n: build_timeline(n, SEED, SCENARIO, TIMELINE_MINUTES) for n in range(1, 6)},
     )
+    for name, header in (("heartbeats.csv", ["real_s", "sim_min", "worker", "battery", "grid_on", "cpu", "delay_s",
+                                             "task_id", "unsaved"]),
+                         ("events.csv", ["real_s", "sim_min", "worker", "event", "task_id", "images"])):
+        with open(os.path.join(run_dir, name), "w", newline="") as f:
+            csv.writer(f).writerow(header)
 
 
-def load_job():
-    labels = np.load(LABELS_PATH)
-    reset(len(labels), TASK_SIZE, labels)
+def now_times():
+    real = time.time() - state["clock_start"]
+    return round(real, 2), round(real * SIM_MINUTES_PER_SECOND, 1)
+
+
+def log_row(name, row):
+    with open(os.path.join(state["run_dir"], name), "a", newline="") as f:
+        csv.writer(f).writerow(list(now_times()) + row)
+
+
+def log_event(worker, event, task_id="", images=0):
+    log_row("events.csv", [worker, event, task_id, images])
+
+
+def should_migrate(info):
+    """True when the strategy says the worker is about to lose power."""
+    if state["strategy"] == "S2":
+        return not info["grid_on"] and info["battery"] < LOW_BATTERY
+    return False
+
+
+def check_offline(now=None):
+    """Mark workers without a heartbeat for 6 s offline and put their tasks back in the queue."""
+    now = time.monotonic() if now is None else now
+    with lock:
+        job = state["job"]
+        for name, info in state["workers"].items():
+            if info["online"] and now - info["last_seen"] > OFFLINE_AFTER_S:
+                info["online"] = False
+                state["counts"]["offline_events"] += 1
+                log_event(name, "offline")
+                for task_id in job.tasks_of(name):
+                    lost = info["unsaved"] if info["task_id"] == task_id else 0
+                    state["counts"]["lost_images"] += lost
+                    job.release(task_id)
+                    log_event(name, "task_lost", task_id, lost)
+
+
+def watch_workers():
+    while True:
+        time.sleep(0.5)
+        check_offline()
+
+
+@asynccontextmanager
+async def lifespan(_):
+    threading.Thread(target=watch_workers, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="ShedSafe master", lifespan=lifespan)
 
 
 class WorkerRequest(BaseModel):
     worker: str = Field(min_length=1, max_length=40)
 
 
-class ResultIn(WorkerRequest):
+class Heartbeat(WorkerRequest):
+    battery: float = Field(ge=0, le=100)
+    grid_on: bool
+    cpu: float = Field(ge=0, le=1)
+    task_id: int | None = None
+    unsaved: int = Field(ge=0)  # images classified in the current task but not saved yet
+
+
+class LabelsIn(WorkerRequest):
     labels: list[int] = Field(min_length=1)
+
+
+class ReleaseIn(WorkerRequest):
+    labels: list[int] = []  # finished labels handed over with the task (may be empty)
 
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/run")
+def run_info():
+    return {
+        "seed": SEED, "scenario": SCENARIO, "strategy": state["strategy"], "clock_start": state["clock_start"],
+        "checkpoint_every_s": CHECKPOINT_EVERY_S if state["strategy"] == "S1" else None,
+    }
+
+
+@app.post("/heartbeat")
+def heartbeat(body: Heartbeat):
+    with lock:
+        now = time.monotonic()
+        info = state["workers"].get(body.worker)
+        delay = round(now - info["last_seen"], 2) if info else 0.0
+        if info and not info["online"]:
+            log_event(body.worker, "back")
+        info = state["workers"][body.worker] = {**body.model_dump(), "last_seen": now, "online": True}
+        log_row("heartbeats.csv", [body.worker, body.battery, int(body.grid_on), body.cpu, delay,
+                                   "" if body.task_id is None else body.task_id, body.unsaved])
+        migrate = should_migrate(info) and body.task_id is not None and state["job"].owns(body.task_id, body.worker)
+        return {"action": "migrate" if migrate else "run"}
 
 
 @app.post("/tasks/next")
@@ -57,32 +177,86 @@ def next_task(body: WorkerRequest):
         job = state["job"]
         if job.finished:
             return {"status": "done"}
+        info = state["workers"].get(body.worker)
+        if info and should_migrate(info):
+            return {"status": "wait"}  # do not give new work to a worker about to lose power
         task_id = job.next_task(body.worker)
         if task_id is None:
             return {"status": "wait"}
         if state["started_at"] is None:
             state["started_at"] = time.monotonic()
-        start, end = job.tasks[task_id]
-        return {"status": "task", "task_id": task_id, "start": start, "end": end}
+        return {"status": "task", "task_id": task_id, "start": job.progress[task_id], "end": job.tasks[task_id][1]}
+
+
+def owned_task(task_id, worker):
+    job = state["job"]
+    if task_id not in job.tasks:
+        raise HTTPException(404, "Unknown task")
+    if not job.owns(task_id, worker):
+        raise HTTPException(409, "Task is not assigned to this worker")
+    return job
+
+
+def save_labels(job, task_id, worker, labels):
+    if not all(0 <= label <= 9 for label in labels):
+        raise HTTPException(422, "Labels must be 0 to 9")
+    start = job.progress[task_id]
+    if start + len(labels) > job.tasks[task_id][1]:
+        raise HTTPException(422, "More labels than images left in the task")
+    state["results"].add(start, labels)
+    job.save_progress(task_id, worker, len(labels))
+
+
+@app.post("/tasks/{task_id}/checkpoint")
+def checkpoint(task_id: int, body: LabelsIn):
+    with lock:
+        job = owned_task(task_id, body.worker)
+        save_labels(job, task_id, body.worker, body.labels)
+        state["counts"]["checkpoints"] += 1
+        state["counts"]["checkpoint_images"] += len(body.labels)
+        return {"status": "saved"}
+
+
+@app.post("/tasks/{task_id}/release")
+def release(task_id: int, body: ReleaseIn):
+    """A worker hands its task back before its power fails (migration)."""
+    with lock:
+        job = owned_task(task_id, body.worker)
+        if body.labels:
+            save_labels(job, task_id, body.worker, body.labels)
+        job.release(task_id)
+        state["migrations"].append((now_times()[1], body.worker))
+        log_event(body.worker, "migrate", task_id, len(body.labels))
+        return {"status": "released"}
 
 
 @app.post("/tasks/{task_id}/result")
-def submit_result(task_id: int, body: ResultIn):
+def submit_result(task_id: int, body: LabelsIn):
     with lock:
-        job = state["job"]
-        if task_id not in job.tasks:
-            raise HTTPException(404, "Unknown task")
-        start, end = job.tasks[task_id]
-        if len(body.labels) != end - start or not all(0 <= label <= 9 for label in body.labels):
-            raise HTTPException(422, "Labels do not match the task")
-        if not job.complete(task_id, body.worker):
-            raise HTTPException(409, "Task is not assigned to this worker")
-        state["results"].add(start, body.labels)
+        job = owned_task(task_id, body.worker)
+        if len(body.labels) != job.tasks[task_id][1] - job.progress[task_id]:
+            raise HTTPException(422, "Labels do not match the rest of the task")
+        save_labels(job, task_id, body.worker, body.labels)
+        job.complete(task_id, body.worker)
         state["per_worker"][body.worker] = state["per_worker"].get(body.worker, 0) + 1
         if job.finished:
             state["finished_at"] = time.monotonic()
-            write_summary()
+            with open(os.path.join(state["run_dir"], "summary.json"), "w") as f:
+                json.dump(summary(), f, indent=2)
         return {"status": "accepted"}
+
+
+def unnecessary_migrations():
+    """Migrations after which the worker did not go offline within 60 simulated minutes."""
+    count = 0
+    for minute, worker in state["migrations"]:
+        timeline = state["timelines"].get(worker_number(worker))
+        if timeline is None:
+            continue
+        window = timeline.online[int(minute):int(minute) + UNNEEDED_WINDOW_MIN]
+        if all(window):
+            count += 1
+    return count
 
 
 def summary():
@@ -95,22 +269,21 @@ def summary():
     if job.finished and state["true_labels"] is not None:
         accuracy = round(results.accuracy(state["true_labels"]), 4)
     return {
+        "run": os.path.basename(state["run_dir"]),
+        "strategy": state["strategy"], "seed": SEED, "scenario": SCENARIO,
         "finished": job.finished,
         "tasks_total": len(job.tasks),
         "tasks_done": len(job.done),
         "tasks_in_progress": len(job.assigned),
         "elapsed_s": elapsed,
         "tasks_per_worker": dict(sorted(state["per_worker"].items())),
+        **state["counts"],
+        "migrations": len(state["migrations"]),
+        "unnecessary_migrations": unnecessary_migrations(),
+        "workers_online": sorted(name for name, info in state["workers"].items() if info["online"]),
         "check": results.check(),
         "accuracy": accuracy,
     }
-
-
-def write_summary():
-    os.makedirs(LOG_DIR, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    with open(os.path.join(LOG_DIR, f"run_{stamp}.json"), "w") as f:
-        json.dump(summary(), f, indent=2)
 
 
 @app.get("/status")
@@ -119,4 +292,5 @@ def status():
         return summary()
 
 
-load_job()  # fails at startup if the labels file is missing, never later
+labels = np.load(LABELS_PATH)  # fails at startup if the labels file is missing, never later
+reset(len(labels), TASK_SIZE, labels)
