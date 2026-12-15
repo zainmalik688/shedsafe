@@ -21,7 +21,7 @@ services:
     working_dir: /app/master
     command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
     environment:
-      TASK_SIZE: "100"
+      TASK_SIZE: "500"  # about 75 s of work, so S1 saves 3-4 checkpoints per task
       STRATEGY: ${STRATEGY:-S1}  # S0, S1, S2 or S3
       SEED: ${SEED:-0}  # same seed = same power cuts
       SCENARIO: ${SCENARIO:-normal}  # light, normal or heavy
