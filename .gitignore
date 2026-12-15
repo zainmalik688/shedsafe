@@ -2,3 +2,4 @@ data/
 ml/cnn/model/
 __pycache__/
 .venv/
+ml/predictor/model/
