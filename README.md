@@ -77,3 +77,64 @@ Every node is a Docker container, so the whole system runs on **one laptop**.
 | 4 | Experiments, dashboard, report | ⬜ | 3 scenarios × 4 strategies × 5 seeds |
 
 **Change from the proposal:** none in scope so far. The CIFAR-10 files come from the official copy on Hugging Face, because the original download server did not respond.
+
+---
+
+## 🧱 How it works
+
+```mermaid
+flowchart TB
+    subgraph LAPTOP["💻 One laptop, one private Docker network"]
+        direction TB
+        M["Master<br/>task queue · results check · API"]
+        subgraph WORKERS["5 workers"]
+            direction LR
+            W1["Worker 1<br/>4 processes"]
+            W2["Worker 2<br/>4 processes"]
+            W3["Worker 3<br/>4 processes"]
+            W4["Worker 4<br/>4 processes"]
+            W5["Worker 5<br/>4 processes"]
+        end
+        PS["Power simulator<br/>schedules · battery · outages"]
+        FP["Failure predictor<br/>random forest"]
+    end
+
+    M <-->|"tasks and labels"| WORKERS
+    PS -.->|"switches off"| WORKERS
+    WORKERS -.->|"heartbeats"| FP
+    FP -.->|"move work in time"| M
+
+    classDef done fill:#16a34a,stroke:#14532d,color:#ffffff
+    classDef running fill:#d97706,stroke:#78350f,color:#ffffff
+    classDef planned fill:#6b7280,stroke:#374151,color:#ffffff
+    class M done
+    class W1,W2,W3,W4,W5 running
+    class PS,FP planned
+```
+
+Green = done and tested, amber = written, waiting for the full run, grey = planned.
+
+### One task, step by step
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant W as Worker
+    participant P as 4 processes
+    participant M as Master
+    W->>M: POST /tasks/next
+    M-->>W: task 17 = images 1700 to 1799
+    W->>P: split the 100 images into 4 chunks
+    P-->>W: 100 labels (ONNX Runtime)
+    W->>M: POST /tasks/17/result
+    M-->>W: accepted (checked: right worker, right count, labels 0 to 9)
+```
+
+### The four strategies (Weeks 2 and 3)
+
+| Strategy | What happens when a worker loses power |
+|---|---|
+| **S0** No recovery state | The whole task starts again on another worker |
+| **S1** Periodic checkpoints | Progress is saved every 20 s; the task restarts from the last save |
+| **S2** Battery rule | Work is moved when the battery falls below 20% |
+| **S3** Predictive migration *(proposed)* | Work is moved when the random forest predicts "offline within 30 s" |
