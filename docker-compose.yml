@@ -31,6 +31,7 @@ services:
       - "127.0.0.1:8100:8000"  # 8000 on the laptop is used by another project
     volumes:
       - ./data:/data
+      - ./ml/predictor/model:/predictor:ro  # failure predictor for S3
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 2s
