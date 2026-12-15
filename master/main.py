@@ -42,6 +42,10 @@ class WorkerRequest(BaseModel):
     worker: str = Field(min_length=1, max_length=40)
 
 
+class ResultIn(WorkerRequest):
+    labels: list[int] = Field(min_length=1)
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -60,6 +64,53 @@ def next_task(body: WorkerRequest):
             state["started_at"] = time.monotonic()
         start, end = job.tasks[task_id]
         return {"status": "task", "task_id": task_id, "start": start, "end": end}
+
+
+@app.post("/tasks/{task_id}/result")
+def submit_result(task_id: int, body: ResultIn):
+    with lock:
+        job = state["job"]
+        if task_id not in job.tasks:
+            raise HTTPException(404, "Unknown task")
+        start, end = job.tasks[task_id]
+        if len(body.labels) != end - start or not all(0 <= label <= 9 for label in body.labels):
+            raise HTTPException(422, "Labels do not match the task")
+        if not job.complete(task_id, body.worker):
+            raise HTTPException(409, "Task is not assigned to this worker")
+        state["results"].add(start, body.labels)
+        state["per_worker"][body.worker] = state["per_worker"].get(body.worker, 0) + 1
+        if job.finished:
+            state["finished_at"] = time.monotonic()
+            write_summary()
+        return {"status": "accepted"}
+
+
+def summary():
+    job, results = state["job"], state["results"]
+    elapsed = None
+    if state["started_at"] is not None:
+        end = state["finished_at"] or time.monotonic()
+        elapsed = round(end - state["started_at"], 2)
+    accuracy = None
+    if job.finished and state["true_labels"] is not None:
+        accuracy = round(results.accuracy(state["true_labels"]), 4)
+    return {
+        "finished": job.finished,
+        "tasks_total": len(job.tasks),
+        "tasks_done": len(job.done),
+        "tasks_in_progress": len(job.assigned),
+        "elapsed_s": elapsed,
+        "tasks_per_worker": dict(sorted(state["per_worker"].items())),
+        "check": results.check(),
+        "accuracy": accuracy,
+    }
+
+
+def write_summary():
+    os.makedirs(LOG_DIR, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    with open(os.path.join(LOG_DIR, f"run_{stamp}.json"), "w") as f:
+        json.dump(summary(), f, indent=2)
 
 
 load_job()  # fails at startup if the labels file is missing, never later
