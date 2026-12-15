@@ -226,7 +226,7 @@ docker run --rm -v "C:/dev/shedsafe:/work" -w /work python:3.12-slim sh -c "pip 
 docker compose up --build
 ```
 
-**3. See the result** at http://127.0.0.1:8000/status or in the newest `data/logs/run_*.json`.
+**3. See the result** at http://127.0.0.1:8100/status or in `data/logs/<run name>/summary.json`.
 
 **4. Stop the cluster:**
 
