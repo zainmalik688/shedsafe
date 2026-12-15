@@ -51,3 +51,29 @@ Every node is a Docker container, so the whole system runs on **one laptop**.
 
 > [!IMPORTANT]
 > The power cuts are **simulated**. ShedSafe shows the idea on one laptop; it has not been tried on real machines losing real power.
+
+---
+
+## 📊 Project status
+
+| Legend | Meaning |
+|:---:|---|
+| ✅ | Done **and tested** |
+| 🟡 | Written or running, not finished |
+| ⬜ | Not done |
+
+| Week | Part | Status | Details |
+|:---:|---|:---:|---|
+| 1 | Job split into tasks, one worker per task | ✅ | 100 tasks of 100 images; tested |
+| 1 | Exactly-once check of the labels | ✅ | Counts missing and duplicate images; tested |
+| 1 | Master API | ✅ | FastAPI; 9 tests pass, including a full job and bad requests |
+| 1 | CNN model for the workers | 🟡 | Training now (30 epochs); see [Results](#-results) |
+| 1 | Worker with 4 processes | 🟡 | Written, image builds; full run waits for the model |
+| 1 | Docker Compose cluster (master + 5 workers) | 🟡 | Config checked; full run waits for the model |
+| 2 | Power simulator (schedules, battery, outages) | ⬜ | |
+| 2 | Heartbeats and checkpoints | ⬜ | Heartbeat every 2 s, offline after 3 missed |
+| 2 | Strategies S0, S1, S2 | ⬜ | |
+| 3 | Failure predictor and strategy S3 | ⬜ | Random forest vs logistic regression |
+| 4 | Experiments, dashboard, report | ⬜ | 3 scenarios × 4 strategies × 5 seeds |
+
+**Change from the proposal:** none in scope so far. The CIFAR-10 files come from the official copy on Hugging Face, because the original download server did not respond.
