@@ -18,3 +18,6 @@ class Results:
             "missing": int((self.counts == 0).sum()),
             "duplicates": int((self.counts > 1).sum()),
         }
+
+    def accuracy(self, true_labels):
+        return float((self.labels == true_labels).mean())
