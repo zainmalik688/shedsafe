@@ -155,3 +155,16 @@ sequenceDiagram
 > The **test** set (10,000 images) is used **only once**, after training ends, so the final accuracy is not tuned on it. The final test accuracy and the full 5-worker run will be added here when they are measured.
 
 Model: 3 blocks of two 3×3 convolutions (48, 96, 192 filters), batch norm, max pooling, global average pooling. Trained with random crops and flips, label smoothing and a one-cycle learning rate. The pixel normalisation is inside the model, so the workers cannot apply it differently.
+
+---
+
+## 🔌 Master API
+
+| Method | Path | What it does |
+|---|---|---|
+| `GET` | `/health` | Says the master is up |
+| `POST` | `/tasks/next` | Gives a worker its next task, or says `wait` or `done` |
+| `POST` | `/tasks/{id}/result` | Takes a task's labels; refuses a wrong worker, a wrong count, labels outside 0–9 and a second copy |
+| `GET` | `/status` | Progress, time taken, tasks per worker, exactly-once check, accuracy |
+
+When the job ends, the master also writes the summary to `data/logs/run_<time>.json`.
