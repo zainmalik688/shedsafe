@@ -187,3 +187,11 @@ def test_predictor_moves_work_only_when_risk_reaches_the_threshold():
         assert beat(client, "worker-1", grid_on=True, task_id=task["task_id"]).json()["action"] == expected
     with open(os.path.join(folder, "heartbeats.csv")) as f:
         assert f.read().splitlines()[-1].endswith(",0.4")  # the risk is logged with each heartbeat
+
+
+def test_dashboard_shows_the_job_and_each_worker():
+    client, _, _ = make_client()
+    beat(client, "worker-<b>", battery=42, grid_on=False)
+    page = client.get("/").text
+    assert "tasks_done" in page and "42%" in page and "battery" in page
+    assert "worker-&lt;b&gt;" in page  # names are escaped
