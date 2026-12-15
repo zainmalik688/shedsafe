@@ -19,6 +19,14 @@ class Job:
         self.assigned[task_id] = worker
         return task_id
 
+    def complete(self, task_id, worker):
+        """Mark a task done. Only the worker it was given to can finish it, and only once."""
+        if self.assigned.get(task_id) != worker:
+            return False
+        del self.assigned[task_id]
+        self.done[task_id] = worker
+        return True
+
     @property
     def finished(self):
         return len(self.done) == len(self.tasks)
