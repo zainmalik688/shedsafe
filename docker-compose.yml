@@ -1,0 +1,49 @@
+# ShedSafe cluster on one laptop: one master and five workers on a private network.
+
+x-worker: &worker
+  image: shedsafe
+  working_dir: /app/worker
+  command: ["python", "-u", "worker.py"]
+  depends_on:
+    master:
+      condition: service_healthy
+  environment:
+    MASTER_URL: http://master:8000
+    PROCESSES: "4"
+  volumes:
+    - ./data/cifar10:/data/cifar10:ro
+    - ./ml/cnn/model:/model:ro
+
+services:
+  master:
+    build: .
+    image: shedsafe
+    working_dir: /app/master
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+    environment:
+      TASK_SIZE: "100"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  worker-1:
+    <<: *worker
+    hostname: worker-1
+  worker-2:
+    <<: *worker
+    hostname: worker-2
+  worker-3:
+    <<: *worker
+    hostname: worker-3
+  worker-4:
+    <<: *worker
+    hostname: worker-4
+  worker-5:
+    <<: *worker
+    hostname: worker-5
