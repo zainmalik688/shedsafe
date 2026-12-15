@@ -138,3 +138,20 @@ sequenceDiagram
 | **S1** Periodic checkpoints | Progress is saved every 20 s; the task restarts from the last save |
 | **S2** Battery rule | Work is moved when the battery falls below 20% |
 | **S3** Predictive migration *(proposed)* | Work is moved when the random forest predicts "offline within 30 s" |
+
+---
+
+## 📈 Results
+
+**The CNN is still training.** The validation accuracy so far (5,000 images held back from the training set):
+
+| Epoch | Validation accuracy |
+|:---:|:---:|
+| 5 / 30 | 71.0% |
+| 10 / 30 | 81.9% |
+| 12 / 30 | 85.2% |
+
+> [!NOTE]
+> The **test** set (10,000 images) is used **only once**, after training ends, so the final accuracy is not tuned on it. The final test accuracy and the full 5-worker run will be added here when they are measured.
+
+Model: 3 blocks of two 3×3 convolutions (48, 96, 192 filters), batch norm, max pooling, global average pooling. Trained with random crops and flips, label smoothing and a one-cycle learning rate. The pixel normalisation is inside the model, so the workers cannot apply it differently.
