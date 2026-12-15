@@ -1,7 +1,7 @@
 """Runs batches of cluster runs one after another (Python standard library only).
 
-    python experiments/run_experiments.py data      20 runs that record heartbeats for the failure predictor
-    python experiments/run_experiments.py main      3 scenarios x 4 strategies x 5 seeds = 60 runs
+    python experiments/run_experiments.py data      6 runs that record heartbeats for the failure predictor
+    python experiments/run_experiments.py main      2 scenarios x 4 strategies x 3 seeds = 24 runs
     python experiments/run_experiments.py speedup   1 to 5 workers without power cuts
 
 Each run's files end up in data/logs/<run name>/. A run that already has a summary.json is
@@ -19,13 +19,14 @@ LOGS = os.path.join(ROOT, "data", "logs")
 STATUS_URL = "http://127.0.0.1:8100/status"
 WORKERS = [f"worker-{n}" for n in range(1, 6)]
 
-DATA_SEEDS = range(100, 120)  # never used in the main experiments
+DATA_SEEDS = range(100, 106)  # never used in the main experiments
 DATA_SCENARIOS = ("light", "normal", "heavy")
 DATA_MINUTES = 15
-MAIN_SEEDS = range(5)
+MAIN_SEEDS = range(3)
 MAIN_STRATEGIES = ("S0", "S1", "S2", "S3")
-MAIN_SCENARIOS = ("light", "normal", "heavy")
-MAIN_VIEWS = 40  # about 6-7 minutes per run without power cuts on an 8-core laptop
+MAIN_SCENARIOS = ("normal", "heavy")  # light has about one cut a day: too few to compare strategies
+MAIN_VIEWS = 30  # about 4-5 minutes per run
+SPEEDUP_VIEWS = 10  # only the timing matters here
 MAX_MINUTES = 45  # a run that has not finished by then is stopped and recorded as unfinished
 
 
@@ -80,7 +81,7 @@ def main(batch):
                     run(f"main-{scenario}-{strategy}-seed{seed}", strategy, seed, scenario, MAIN_VIEWS)
     elif batch == "speedup":
         for count in range(1, 6):
-            run(f"speedup-{count}-workers", "S1", 0, "none", MAIN_VIEWS, workers=WORKERS[:count])
+            run(f"speedup-{count}-workers", "S1", 0, "none", SPEEDUP_VIEWS, workers=WORKERS[:count])
     else:
         sys.exit(__doc__)
 
