@@ -59,6 +59,12 @@ def test_heavier_scenarios_cut_more_power():
     assert offline_minutes("light") < offline_minutes("normal") < offline_minutes("heavy")
 
 
+def test_no_power_cuts_in_the_none_scenario():
+    for worker in range(1, 6):
+        timeline = build_timeline(worker, 3, "none", DAY)
+        assert all(timeline.online) and all(timeline.grid)
+
+
 def test_time_to_next_scheduled_cut():
     timeline = build_timeline(1, 0, "normal", DAY)
     for minute in range(0, DAY, 37):

@@ -14,6 +14,7 @@ BATTERY_HOURS = {1: 2.0, 2: 1.5, 3: 2.5, 4: 1.0, 5: 3.0}  # full battery life un
 CHARGE_PER_MIN = 100 / 120  # an empty battery is full after 2 hours on the grid
 BOOT_MIN = 3  # minutes a worker needs to start again after its power returns
 SCENARIOS = {
+    "none": {"slot_h": 0, "grid_faults_per_day": 0, "crashes_per_day": 0},  # no power cuts (speedup tests)
     "light": {"slot_h": 1, "grid_faults_per_day": 2, "crashes_per_day": 0.5},
     "normal": {"slot_h": 2, "grid_faults_per_day": 4, "crashes_per_day": 1},
     "heavy": {"slot_h": 3, "grid_faults_per_day": 8, "crashes_per_day": 2},
