@@ -14,7 +14,8 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "simulator"))
-from power import SIM_MINUTES_PER_SECOND, build_timeline  # noqa: E402
+from features import make_features  # noqa: E402
+from power import SIM_MINUTES_PER_SECOND, build_timeline, minutes_to_next_scheduled_cut  # noqa: E402
 from results import Results  # noqa: E402
 from scheduler import Job  # noqa: E402
 
@@ -30,6 +31,7 @@ RUN_NAME = os.environ.get("RUN_NAME") or datetime.now(timezone.utc).strftime("ru
 OFFLINE_AFTER_S = 6  # 3 missed heartbeats of 2 s
 CHECKPOINT_EVERY_S = 20  # S1 only
 LOW_BATTERY = 20  # S2: move work when on battery below this percent
+PREDICTOR_PATH = os.environ.get("PREDICTOR_PATH", "/predictor/predictor.joblib")  # S3
 UNNEEDED_WINDOW_MIN = 60  # a migration was unnecessary if the worker stayed online this long after it
 TIMELINE_MINUTES = 48 * 60
 STRATEGIES = ("S0", "S1", "S2", "S3")
@@ -43,7 +45,13 @@ def worker_number(name):
     return int(match.group(1)) if match else None
 
 
-def reset(total_images, task_size, true_labels=None, strategy=STRATEGY, log_dir=None):
+def load_predictor():
+    import joblib  # only S3 needs scikit-learn
+
+    return joblib.load(PREDICTOR_PATH)
+
+
+def reset(total_images, task_size, true_labels=None, strategy=STRATEGY, log_dir=None, predictor=None):
     """Start a new job. Also used by the tests."""
     if strategy not in STRATEGIES:
         raise ValueError(f"Unknown strategy {strategy}")
@@ -60,12 +68,14 @@ def reset(total_images, task_size, true_labels=None, strategy=STRATEGY, log_dir=
         finished_at=None,
         per_worker={},
         workers={},  # worker -> last heartbeat details
+        history={},  # worker -> its heartbeats, for the predictor features
+        predictor=predictor or (load_predictor() if strategy == "S3" else None),
         counts={"lost_images": 0, "checkpoints": 0, "checkpoint_images": 0, "offline_events": 0},
         migrations=[],  # (simulated minute, worker)
         timelines={n: build_timeline(n, SEED, SCENARIO, TIMELINE_MINUTES) for n in range(1, 6)},
     )
     for name, header in (("heartbeats.csv", ["real_s", "sim_min", "worker", "battery", "grid_on", "cpu", "delay_s",
-                                             "task_id", "unsaved"]),
+                                             "task_id", "unsaved", "risk"]),
                          ("events.csv", ["real_s", "sim_min", "worker", "event", "task_id", "images"])):
         with open(os.path.join(run_dir, name), "w", newline="") as f:
             csv.writer(f).writerow(header)
@@ -89,7 +99,18 @@ def should_migrate(info):
     """True when the strategy says the worker is about to lose power."""
     if state["strategy"] == "S2":
         return not info["grid_on"] and info["battery"] < LOW_BATTERY
+    if state["strategy"] == "S3":
+        return info["risk"] >= state["predictor"]["threshold"]
     return False
+
+
+def predict_risk(worker, sim_min):
+    """Chance (0 to 1) that the worker goes offline within 30 minutes, from its heartbeats so far."""
+    timeline = state["timelines"].get(worker_number(worker))
+    if timeline is None:
+        return 0.0
+    features = make_features(state["history"][worker], minutes_to_next_scheduled_cut(timeline, sim_min))
+    return float(state["predictor"]["model"].predict_proba([features])[0, 1])
 
 
 def check_offline(now=None):
@@ -166,9 +187,14 @@ def heartbeat(body: Heartbeat):
         delay = round(now - info["last_seen"], 2) if info else 0.0
         if info and not info["online"]:
             log_event(body.worker, "back")
-        info = state["workers"][body.worker] = {**body.model_dump(), "last_seen": now, "online": True}
+        sim_min = now_times()[1]
+        state["history"].setdefault(body.worker, []).append(
+            {"sim_min": sim_min, "battery": body.battery, "grid_on": body.grid_on, "cpu": body.cpu, "delay_s": delay})
+        risk = predict_risk(body.worker, sim_min) if state["strategy"] == "S3" else None
+        info = state["workers"][body.worker] = {**body.model_dump(), "last_seen": now, "online": True, "risk": risk}
         log_row("heartbeats.csv", [body.worker, body.battery, int(body.grid_on), body.cpu, delay,
-                                   "" if body.task_id is None else body.task_id, body.unsaved])
+                                   "" if body.task_id is None else body.task_id, body.unsaved,
+                                   "" if risk is None else round(risk, 4)])
         migrate = should_migrate(info) and body.task_id is not None and state["job"].owns(body.task_id, body.worker)
         return {"action": "migrate" if migrate else "run"}
 
