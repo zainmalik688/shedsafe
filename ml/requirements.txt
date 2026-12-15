@@ -5,3 +5,5 @@ onnxruntime
 numpy
 pyarrow
 pillow
+scikit-learn==1.6.0
+matplotlib
