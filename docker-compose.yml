@@ -22,8 +22,12 @@ services:
     command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
     environment:
       TASK_SIZE: "100"
+      STRATEGY: ${STRATEGY:-S1}  # S0, S1, S2 or S3
+      SEED: ${SEED:-0}  # same seed = same power cuts
+      SCENARIO: ${SCENARIO:-normal}  # light, normal or heavy
+      RUN_NAME: ${RUN_NAME:-}
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:8100:8000"  # 8000 on the laptop is used by another project
     volumes:
       - ./data:/data
     healthcheck:
