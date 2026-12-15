@@ -113,4 +113,10 @@ def write_summary():
         json.dump(summary(), f, indent=2)
 
 
+@app.get("/status")
+def status():
+    with lock:
+        return summary()
+
+
 load_job()  # fails at startup if the labels file is missing, never later
