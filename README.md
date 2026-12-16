@@ -73,14 +73,15 @@ Every node is a Docker container, so the whole system runs on **one laptop**.
 | 2 | Power simulator (schedules, battery, outages) | ✅ | Same seed = same cuts for every strategy; 10 tests |
 | 2 | Heartbeats and offline detection | ✅ | Every 2 s, offline after 3 missed; checked under heavy cuts |
 | 2 | Checkpoints and strategies S0, S1, S2 | ✅ | S1 and S2 checked on the cluster under heavy cuts; S0 runs in the main batch |
-| 3 | Failure predictor and strategy S3 | 🟡 | Code and tests done; the heartbeat data is being recorded now |
-| 4 | Experiments (3 scenarios × 4 strategies × 5 seeds, speedup) | 🟡 | Runner and analysis written; they run after the predictor |
+| 3 | Failure predictor and strategy S3 | ✅ | Logistic regression chosen on validation; test F1 0.64; S3 run 6 times on the cluster |
+| 4 | Experiments (2 scenarios × 4 strategies × 3 seeds, speedup) | ✅ | 24 runs + 5 speedup runs; all images labelled exactly once in every run |
 | 4 | Live dashboard | ✅ | http://127.0.0.1:8100/ reloads every 2 s; tested |
 
 **Changes from the proposal:**
 - The CIFAR-10 files come from the official copy on Hugging Face, because the original download server did not respond.
 - Each worker classifies every image **40 times** (shifted and mirrored copies) and averages the answers. Without this, the whole job took 9 seconds, far too short to meet a single power cut. It also raised the accuracy from 90.9% to 92.45%.
 - Time is scaled: **1 real second = 1 simulated minute**, so a 6-minute run covers 6 hours of load-shedding.
+- Because of time, the experiments use **2 scenarios (normal, heavy) × 3 seeds** instead of 3 × 5, and the predictor learned from 6 recorded runs instead of 20. The light scenario was left out: about one cut a day is too few to tell the strategies apart.
 
 ---
 
@@ -111,11 +112,10 @@ flowchart TB
     classDef done fill:#16a34a,stroke:#14532d,color:#ffffff
     classDef running fill:#d97706,stroke:#78350f,color:#ffffff
     classDef planned fill:#6b7280,stroke:#374151,color:#ffffff
-    class M,W1,W2,W3,W4,W5,PS done
-    class FP running
+    class M,W1,W2,W3,W4,W5,PS,FP done
 ```
 
-Green = done and tested, amber = written and tested, waiting for its data.
+Green = done and tested.
 
 ### One task, step by step
 
@@ -168,14 +168,58 @@ When a worker is moved, its finished labels go to the master and the task contin
 
 Model: 3 blocks of two 3×3 convolutions (48, 96, 192 filters), batch norm, max pooling, global average pooling. Trained with random crops and flips, label smoothing and a one-cycle learning rate for 30 epochs on the CPU. The pixel normalisation is inside the model, so the workers send raw pixels.
 
-### First runs under heavy power cuts (seed 0)
+### Strategies under power cuts
 
-| Run | Time | Outages | Images redone | Moved before a cut (not needed) | Missing / duplicates |
+24 runs: 2 scenarios × 4 strategies × 3 seeds. Every strategy meets **the same power cuts** for the same seed. Mean ± standard deviation over the 3 seeds; full table in [experiments/results.md](experiments/results.md).
+
+| Scenario | Strategy | Time (s) | Images redone | Outages met | Moves (not needed) |
+|---|---|:---:|:---:|:---:|:---:|
+| normal | S0 no checkpoints | 377 ± 84 | 1393 ± 195 | 4.3 | – |
+| normal | S1 checkpoint every 20 s | 463 ± 280 | **213 ± 104** | 5.3 | – |
+| normal | S2 battery rule | 472 ± 154 | 233 ± 242 | 4.7 | 5.3 (1.7) |
+| normal | S3 predictor | **365 ± 87** | 303 ± 103 | 4.0 | 4.3 (0.7) |
+| heavy | S0 no checkpoints | 525 ± 209 | 2387 ± 1070 | 9.0 | – |
+| heavy | S1 checkpoint every 20 s | 469 ± 21 | 370 ± 66 | 8.7 | – |
+| heavy | S2 battery rule | 406 ± 133 | 517 ± 234 | 8.3 | 7.3 (0.7) |
+| heavy | S3 predictor | **348 ± 82** | **267 ± 136** | 6.0 | 6.0 (1.0) |
+
+In **all 24 runs**: 10,000 images labelled, **0 missing, 0 duplicates**, and the same accuracy (92.39% with 30 views), so recovery never changed a single answer.
+
+![Work lost to power cuts](experiments/lost_work.png)
+
+![Completion time](experiments/completion_time.png)
+
+**What the results show:**
+- **Every recovery strategy beats doing nothing.** S0 redoes about 5 to 9 times more images than S1, S2 or S3.
+- **Under heavy cuts, S3 (the predictor) finished fastest and redid the least work.** Under normal cuts it was also fastest, but S1 redid slightly less.
+- **Unneeded moves were about the same for S2 and S3**: under normal cuts S3 made fewer (0.7 against 1.7 per run), under heavy cuts slightly more (1.0 against 0.7).
+- **Honest limit:** with only 3 seeds the spreads overlap, so the differences between S1, S2 and S3 are a **trend, not proof**. S3 also met fewer outages, partly because a shorter run meets fewer cuts.
+
+### The failure predictor
+
+It predicts "this worker goes offline within 30 s (30 simulated minutes)" from 8 heartbeat features. Trained on 4 recorded runs, the threshold and model were chosen on 1 run, and the scores below are from 1 test run it never saw.
+
+| Model | Threshold | Precision | Recall | F1 | Average precision |
 |---|:---:|:---:|:---:|:---:|:---:|
-| S1, 100-image tasks | 367 s | 7 | 370 | 0 | 0 / 0 |
-| S2, 500-image tasks | 356 s | 7 | 560 | 6 (1) | 0 / 0 |
+| **Logistic regression** (chosen on validation) | 0.80 | 0.63 | 0.66 | **0.64** | 0.72 |
+| Random forest | 0.35 | 0.53 | 0.71 | 0.61 | 0.74 |
+| Battery rule (what S2 uses) | – | 0.95 | 0.54 | 0.69 | – |
 
-These two runs only check that recovery works. The full comparison (60 runs) is being run now and will be added here.
+The battery rule is almost never wrong when it fires, but it **misses about half of the outages** (grid faults and crashes happen with a full battery). The learned models catch more of them (66–71%) at the cost of more false alarms. The random forest ranked the risks slightly better (average precision 0.74), but logistic regression won on the validation run, so it was used.
+
+### Speedup without power cuts
+
+| Workers | Time (s) | Speedup | Efficiency |
+|:---:|:---:|:---:|:---:|
+| 1 | 128 | 1.00 | 100% |
+| 2 | 99 | 1.30 | 65% |
+| 3 | 107 | 1.19 | 40% |
+| 4 | 99 | 1.29 | 32% |
+| 5 | 110 | 1.17 | 23% |
+
+![Speedup](experiments/speedup.png)
+
+The speedup stops at about **1.3×**. This is expected on one laptop: it has **8 CPU cores**, and each worker runs 4 processes, so **2 workers already use every core**. More containers only share the same cores and add more messages to the master. On real separate computers each worker would bring its own cores.
 
 ---
 
@@ -214,10 +258,12 @@ shedsafe/
 ├── ml/
 │   ├── cnn/train_cnn.py     Trains the CNN and exports it to ONNX
 │   ├── predictor/train_predictor.py   Trains and compares the failure predictors
+│   ├── predictor/results.json         The predictor scores
 │   └── requirements.txt     Packages for training and charts only
 ├── experiments/
 │   ├── run_experiments.py   Runs the data, main and speedup batches
-│   └── analyse.py           Makes the result tables and charts
+│   ├── analyse.py           Makes the result tables and charts
+│   └── results.md, *.png    The generated results and charts
 ├── tests/                   35 tests: tasks, API, strategies, power, features, views
 ├── document/
 │   └── ShedSafe-Proposal.pdf
@@ -263,7 +309,7 @@ $env:STRATEGY="S1"; $env:SCENARIO="normal"; $env:SEED="0"; $env:VIEWS="40"; $env
 docker compose down
 ```
 
-**All experiments** (about 13 hours, the laptop must stay awake). Python 3 on the laptop is enough for the runner:
+**All experiments** (about 4 hours, the laptop must stay awake). A batch that stops can be started again; finished runs are skipped. Python 3 on the laptop is enough for the runner:
 
 ```powershell
 python experiments/run_experiments.py data
@@ -305,6 +351,7 @@ docker run --rm -v "C:/dev/shedsafe:/work" -w /work python:3.12-slim sh -c "pip 
 | Training slowed to hours per epoch | Other heavy containers on the laptop took the CPU, and the laptop slept | Waited; no other heavy jobs during the experiments |
 | The master could not start | Port 8000 was already used by another program | The master uses port 8100 on the laptop |
 | The whole job finished in 9 seconds | 10,000 small images are quick to classify | Each image is classified 40 times (shifted, mirrored) and averaged, so a run lasts about 6 minutes |
+| The batch stopped overnight | The laptop was shut down, which stopped Docker | The runner skips finished runs, so it was started again and went on from run 14 |
 | Strategy S1 never saved a checkpoint | A 100-image task finished in about 18 s, before the 20 s checkpoint | Tasks of 500 images (about 75 s), so S1 saves 3 to 4 times per task |
 
 ---
@@ -313,10 +360,11 @@ docker run --rm -v "C:/dev/shedsafe:/work" -w /work python:3.12-slim sh -c "pip 
 
 | We do | We do not |
 |---|---|
-| Run 5 worker nodes as Docker containers on one laptop | Use real separate computers |
+| Run 5 worker nodes as Docker containers on one laptop | Use real separate computers (so the speedup stops at the laptop's 8 cores) |
 | Simulate load-shedding, battery drain and outages | Cut real power |
 | Predict a worker going offline 30 s (30 simulated minutes) ahead | Predict the master failing (it is assumed to be on UPS) |
 | Count lost work from the last heartbeat (up to 2 s old) | Measure lost work exactly at the moment of the cut |
+| Compare strategies over 3 seeds | Prove the differences between S1, S2 and S3 statistically |
 | Classify on the CPU with ONNX Runtime | Use a GPU |
 | Check that every image is labelled exactly once | Guarantee the same results on other hardware |
 
