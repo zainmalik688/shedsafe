@@ -1,0 +1,66 @@
+{
+  "horizon_min": 30,
+  "features": [
+    "battery",
+    "drain_per_min",
+    "grid_on",
+    "min_to_scheduled_cut",
+    "min_since_outage",
+    "outages_recent",
+    "heartbeat_delay_s",
+    "cpu"
+  ],
+  "rows": {
+    "train": 7793,
+    "validation": 1960,
+    "test": 1577
+  },
+  "models": {
+    "logistic_regression": {
+      "threshold": 0.8,
+      "validation": {
+        "precision": 0.7403,
+        "recall": 0.9096,
+        "f1": 0.8162,
+        "average_precision": 0.8068
+      },
+      "test": {
+        "precision": 0.625,
+        "recall": 0.6627,
+        "f1": 0.6433,
+        "average_precision": 0.7235
+      }
+    },
+    "random_forest": {
+      "threshold": 0.35,
+      "validation": {
+        "precision": 0.5593,
+        "recall": 0.8777,
+        "f1": 0.6832,
+        "average_precision": 0.6941
+      },
+      "test": {
+        "precision": 0.5345,
+        "recall": 0.7149,
+        "f1": 0.6117,
+        "average_precision": 0.7449
+      }
+    }
+  },
+  "battery_rule_test": {
+    "precision": 0.9507,
+    "recall": 0.5422,
+    "f1": 0.6905
+  },
+  "chosen": "logistic_regression",
+  "random_forest_importance": {
+    "battery": 0.3175,
+    "min_since_outage": 0.1772,
+    "drain_per_min": 0.142,
+    "min_to_scheduled_cut": 0.137,
+    "grid_on": 0.1143,
+    "outages_recent": 0.0823,
+    "heartbeat_delay_s": 0.0257,
+    "cpu": 0.004
+  }
+}
