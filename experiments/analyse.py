@@ -95,6 +95,7 @@ def speedup(runs):
     fig, ax = plt.subplots(figsize=(5, 4))
     ax.plot(sorted(times), sorted(times), "--", color="#9aa1ac", label="ideal")
     ax.plot(sorted(times), [times[1] / times[n] for n in sorted(times)], "o-", color="#1e7bef", label="measured")
+    ax.set_xticks(sorted(times))
     ax.set_xlabel("Worker containers")
     ax.set_ylabel("Speedup over one worker")
     ax.set_title("Speedup without power cuts")
