@@ -193,5 +193,10 @@ def test_dashboard_shows_the_job_and_each_worker():
     client, _, _ = make_client()
     beat(client, "worker-<b>", battery=42, grid_on=False)
     page = client.get("/").text
-    assert "tasks_done" in page and "42%" in page and "battery" in page
-    assert "worker-&lt;b&gt;" in page  # names are escaped
+    assert "Cluster overview" in page and "/dashboard-data" in page
+    assert "textContent = worker.name" in page
+    data = client.get("/dashboard-data").json()
+    assert data["workers"][0]["name"] == "worker-<b>"
+    assert data["workers"][0]["battery"] == 42
+    assert data["workers"][0]["grid_on"] is False
+    assert data["workers"][0]["online"] is True
