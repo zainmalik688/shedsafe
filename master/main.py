@@ -35,6 +35,8 @@ LOW_BATTERY = 20  # S2: move work when on battery below this percent
 PREDICTOR_PATH = os.environ.get("PREDICTOR_PATH", "/predictor/predictor.joblib")  # S3
 UNNEEDED_WINDOW_MIN = 60  # a migration was unnecessary if the worker stayed online this long after it
 TIMELINE_MINUTES = 48 * 60
+EVENTS_KEPT = 12  # recent events shown on the dashboard
+TIMELINE_WINDOW_MIN = 6 * 60  # the dashboard shows the last 6 simulated hours of power
 STRATEGIES = ("S0", "S1", "S2", "S3")
 
 lock = threading.Lock()  # FastAPI runs the endpoints in a thread pool
@@ -73,6 +75,7 @@ def reset(total_images, task_size, true_labels=None, strategy=STRATEGY, log_dir=
         predictor=predictor or (load_predictor() if strategy == "S3" else None),
         counts={"lost_images": 0, "checkpoints": 0, "checkpoint_images": 0, "offline_events": 0},
         migrations=[],  # (simulated minute, worker)
+        events=[],  # the latest events, newest last, for the dashboard
         timelines={n: build_timeline(n, SEED, SCENARIO, TIMELINE_MINUTES) for n in range(1, 6)},
     )
     for name, header in (("heartbeats.csv", ["real_s", "sim_min", "worker", "battery", "grid_on", "cpu", "delay_s",
@@ -94,6 +97,8 @@ def log_row(name, row):
 
 def log_event(worker, event, task_id="", images=0):
     log_row("events.csv", [worker, event, task_id, images])
+    state["events"] = (state["events"] + [{"sim_min": now_times()[1], "worker": worker, "event": event,
+                                           "task_id": task_id, "images": images}])[-EVENTS_KEPT:]
 
 
 def should_migrate(info):
@@ -243,6 +248,7 @@ def checkpoint(task_id: int, body: LabelsIn):
         job = owned_task(task_id, body.worker)
         save_labels(job, task_id, body.worker, body.labels)
         state["counts"]["checkpoints"] += 1
+        log_event(body.worker, "checkpoint", task_id, len(body.labels))
         state["counts"]["checkpoint_images"] += len(body.labels)
         return {"status": "saved"}
 
@@ -323,6 +329,22 @@ def dashboard():
         return page.read()
 
 
+def power_segments(now_min, window=TIMELINE_WINDOW_MIN):
+    """Each worker's power over the last 6 simulated hours, as [start, end, "grid"|"battery"|"off"] runs."""
+    start = max(0, int(now_min) - window)
+    result = {}
+    for number, timeline in state["timelines"].items():
+        segments = []
+        for minute in range(start, min(int(now_min) + 1, len(timeline.online))):
+            kind = "off" if not timeline.online[minute] else "grid" if timeline.grid[minute] else "battery"
+            if segments and segments[-1][2] == kind:
+                segments[-1][1] = minute + 1
+            else:
+                segments.append([minute, minute + 1, kind])
+        result[f"worker-{number}"] = segments
+    return {"start": start, "end": start + window, "workers": result}
+
+
 @app.get("/dashboard-data")
 def dashboard_data():
     """Return the latest job and worker data for the dashboard."""
@@ -337,11 +359,18 @@ def dashboard_data():
                 "task_id": worker["task_id"],
                 "unsaved": worker["unsaved"],
                 "risk": worker["risk"],
+                "cpu": worker["cpu"],
+                "at_risk": worker["online"] and should_migrate(worker),  # the strategy would move its work now
+                "tasks_done": state["per_worker"].get(name, 0),
                 "last_heartbeat_s": round(max(0, now - worker["last_seen"]), 1),
             }
             for name, worker in sorted(state["workers"].items())
         ]
-        return {**summary(), "workers": workers}
+        sim_min = now_times()[1]
+        return {**summary(), "workers": workers, "events": state["events"], "sim_minute": sim_min,
+                "threshold": state["predictor"]["threshold"] if state["predictor"] else None,
+                "power": power_segments(sim_min),
+                "migration_marks": [[minute, worker] for minute, worker in state["migrations"]]}
 
 
 @app.get("/status")
