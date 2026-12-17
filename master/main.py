@@ -16,7 +16,8 @@ from pydantic import BaseModel, Field
 
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "simulator"))
 from features import make_features  # noqa: E402
-from power import SIM_MINUTES_PER_SECOND, build_timeline, minutes_to_next_scheduled_cut  # noqa: E402
+from power import GROUP, SIM_MINUTES_PER_SECOND, build_timeline, minutes_to_next_scheduled_cut  # noqa: E402
+from power import state as power_now  # noqa: E402
 from results import Results  # noqa: E402
 from scheduler import Job  # noqa: E402
 
@@ -35,9 +36,9 @@ LOW_BATTERY = 20  # S2: move work when on battery below this percent
 PREDICTOR_PATH = os.environ.get("PREDICTOR_PATH", "/predictor/predictor.joblib")  # S3
 UNNEEDED_WINDOW_MIN = 60  # a migration was unnecessary if the worker stayed online this long after it
 TIMELINE_MINUTES = 48 * 60
-EVENTS_KEPT = 12  # recent events shown on the dashboard
-TIMELINE_WINDOW_MIN = 6 * 60  # the dashboard shows the last 6 simulated hours of power
 STRATEGIES = ("S0", "S1", "S2", "S3")
+EVENTS_KEPT = 40  # latest events shown on the dashboard
+POWER_PAST_MIN, POWER_AHEAD_MIN = 4 * 60, 2 * 60  # the dashboard power chart: 4 hours back, 2 ahead
 
 lock = threading.Lock()  # FastAPI runs the endpoints in a thread pool
 state = {}
@@ -347,48 +348,78 @@ def dashboard():
         return page.read()
 
 
-def power_segments(now_min, window=TIMELINE_WINDOW_MIN):
-    """Each worker's power over the last 6 simulated hours, as [start, end, "grid"|"battery"|"off"] runs."""
-    start = max(0, int(now_min) - window)
-    result = {}
-    for number, timeline in state["timelines"].items():
+def power_window(now_min):
+    """Each worker's simulated power from 4 hours back to 2 hours ahead, as [start, end, "grid"|"battery"|"off"]."""
+    start = max(0, int(now_min) - POWER_PAST_MIN)
+    end = start + POWER_PAST_MIN + POWER_AHEAD_MIN
+    workers = {}
+    for number, timeline in sorted(state["timelines"].items()):
         segments = []
-        for minute in range(start, min(int(now_min) + 1, len(timeline.online))):
+        for minute in range(start, min(end, len(timeline.online))):
             kind = "off" if not timeline.online[minute] else "grid" if timeline.grid[minute] else "battery"
             if segments and segments[-1][2] == kind:
                 segments[-1][1] = minute + 1
             else:
                 segments.append([minute, minute + 1, kind])
-        result[f"worker-{number}"] = segments
-    return {"start": start, "end": start + window, "workers": result}
+        workers[f"worker-{number}"] = segments
+    return {"start": start, "end": end, "workers": workers,
+            "migrations": [[minute, worker] for minute, worker in state["migrations"] if minute >= start]}
+
+
+def task_view():
+    """Every task with its state, its worker and how many of its images are labelled."""
+    job, tasks = state["job"], []
+    for task_id, (first, last) in job.tasks.items():
+        worker = job.assigned.get(task_id) or job.done.get(task_id)
+        saved = job.progress[task_id] - first
+        unsaved = 0
+        info = state["workers"].get(worker)
+        if task_id in job.assigned and info and info["task_id"] == task_id:
+            unsaved = info["unsaved"]
+        status = "done" if task_id in job.done else "working" if task_id in job.assigned else "waiting"
+        tasks.append({"id": task_id, "status": status, "worker": worker, "size": last - first,
+                      "saved": saved, "unsaved": unsaved})
+    return tasks
+
+
+def worker_view(name, sim_min, now):
+    """What the master knows about one worker, plus its simulated power right now."""
+    number = worker_number(name)
+    timeline = state["timelines"].get(number)
+    info = state["workers"].get(name)
+    view = {"name": name, "group": GROUP.get(number), "seen": info is not None,
+            "tasks_done": state["per_worker"].get(name, 0),
+            "power_now": power_now(timeline, sim_min) if timeline else None}
+    if info:
+        task_id = next(iter(state["job"].tasks_of(name)), None)  # the master's own record, not the last heartbeat
+        view.update(online=info["online"], grid_on=info["grid_on"], battery=info["battery"], cpu=info["cpu"],
+                    task_id=task_id, unsaved=info["unsaved"] if info["task_id"] == task_id else 0, risk=info["risk"],
+                    at_risk=info["online"] and should_migrate(info),  # the strategy would move its work now
+                    last_heartbeat_s=round(max(0, now - info["last_seen"]), 1))
+    return view
 
 
 @app.get("/dashboard-data")
 def dashboard_data():
-    """Return the latest job and worker data for the dashboard."""
+    """Everything the dashboard shows, in one reply."""
     with lock:
         now = time.monotonic()
-        workers = [
-            {
-                "name": name,
-                "online": worker["online"],
-                "grid_on": worker["grid_on"],
-                "battery": worker["battery"],
-                "task_id": worker["task_id"],
-                "unsaved": worker["unsaved"],
-                "risk": worker["risk"],
-                "cpu": worker["cpu"],
-                "at_risk": worker["online"] and should_migrate(worker),  # the strategy would move its work now
-                "tasks_done": state["per_worker"].get(name, 0),
-                "last_heartbeat_s": round(max(0, now - worker["last_seen"]), 1),
-            }
-            for name, worker in sorted(state["workers"].items())
-        ]
-        sim_min = now_times()[1]
-        return {**summary(), "workers": workers, "events": state["events"], "sim_minute": sim_min,
-                "threshold": state["predictor"]["threshold"] if state["predictor"] else None,
-                "power": power_segments(sim_min),
-                "migration_marks": [[minute, worker] for minute, worker in state["migrations"]]}
+        real_s, sim_min = now_times()
+        names = sorted({f"worker-{n}" for n in state["timelines"]} | set(state["workers"]))
+        return {
+            **summary(),
+            "version": state["version"],
+            "real_s": real_s, "sim_minute": sim_min,
+            "workers": [worker_view(name, sim_min, now) for name in names],
+            "tasks": task_view(),
+            "events": state["events"],
+            "power": power_window(sim_min),
+            "rules": {"offline_after_s": OFFLINE_AFTER_S, "heartbeat_s": 2,
+                      "checkpoint_every_s": CHECKPOINT_EVERY_S if state["strategy"] == "S1" else None,
+                      "low_battery": LOW_BATTERY if state["strategy"] == "S2" else None,
+                      "threshold": state["predictor"]["threshold"] if state["predictor"] else None},
+        }
+
 
 
 @app.get("/status")
