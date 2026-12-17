@@ -233,6 +233,7 @@ def next_task(body: WorkerRequest):
             return {"status": "wait"}
         if state["started_at"] is None:
             state["started_at"] = time.monotonic()
+        note(body.worker, "start", task_id, job.progress[task_id] - job.tasks[task_id][0])  # images already saved
         return {"status": "task", "task_id": task_id, "start": job.progress[task_id], "end": job.tasks[task_id][1]}
 
 
@@ -261,8 +262,8 @@ def checkpoint(task_id: int, body: LabelsIn):
         job = owned_task(task_id, body.worker)
         save_labels(job, task_id, body.worker, body.labels)
         state["counts"]["checkpoints"] += 1
-        log_event(body.worker, "checkpoint", task_id, len(body.labels))
         state["counts"]["checkpoint_images"] += len(body.labels)
+        note(body.worker, "checkpoint", task_id, len(body.labels))
         return {"status": "saved"}
 
 
@@ -288,8 +289,10 @@ def submit_result(task_id: int, body: LabelsIn):
         save_labels(job, task_id, body.worker, body.labels)
         job.complete(task_id, body.worker)
         state["per_worker"][body.worker] = state["per_worker"].get(body.worker, 0) + 1
+        note(body.worker, "done", task_id, len(body.labels))
         if job.finished:
             state["finished_at"] = time.monotonic()
+            note("master", "finished")
             with open(os.path.join(state["run_dir"], "summary.json"), "w") as f:
                 json.dump(summary(), f, indent=2)
         return {"status": "accepted"}
