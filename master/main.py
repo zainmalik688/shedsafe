@@ -136,6 +136,8 @@ def check_offline(now=None):
     now = time.monotonic() if now is None else now
     with lock:
         job = state["job"]
+        if job.finished:
+            return  # the workers stop when the job is done; that is not a power cut
         for name, info in state["workers"].items():
             if info["online"] and now - info["last_seen"] > OFFLINE_AFTER_S:
                 info["online"] = False

@@ -147,6 +147,17 @@ def test_worker_without_heartbeats_is_marked_offline_and_its_task_requeued():
     assert events == ["offline", "task_lost", "back"]
 
 
+def test_workers_that_stop_after_the_job_are_not_counted_as_power_cuts():
+    client, main, _ = make_client()
+    beat(client, "w1")
+    for _ in range(3):
+        task = client.post("/tasks/next", json={"worker": "w1"}).json()
+        client.post(f"/tasks/{task['task_id']}/result", json={"worker": "w1", "labels": true_labels(task["start"], task["end"])})
+    main.check_offline(main.state["workers"]["w1"]["last_seen"] + 60)  # the worker has exited
+    status = client.get("/status").json()
+    assert status["finished"] and status["offline_events"] == 0 and status["workers_online"] == ["w1"]
+
+
 def test_battery_rule_moves_work_only_under_s2():
     for strategy, expected in (("S1", "run"), ("S2", "migrate")):
         client, _, _ = make_client(strategy)
