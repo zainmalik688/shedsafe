@@ -153,7 +153,7 @@
       <div><b>ShedSafe</b><small>Splits. Predicts. Recovers.</small></div>
     </div>
     <nav aria-label="Sections">
-      <a href="#how">How it works</a><a href="#run">The run</a><a href="#workers">Workers</a><a href="#tasks">Tasks</a>
+      <a href="#how">How it works</a><a href="#run">The run</a><a href="#workers">Workers</a><a href="#tasks">Tasks</a><a href="#power">Power</a>
     </nav>
     <span class="live" id="live" role="status"><i></i><span id="live-text">Connecting…</span></span>
   </header>
@@ -242,6 +242,22 @@
     <div class="sec-head"><h2>Task board</h2><span class="muted" id="queue-text" style="font-size: 13px"></span></div>
     <p class="sec-note">Every task of the job. In each bar the solid part is saved at the master and the faded part is done but still only in the worker's memory. A dashed blue box is a task that went back to the queue with saved progress: the next worker continues from there instead of starting again.</p>
     <div class="tasks" id="task-board"></div>
+  </section>
+
+  <!-- Power and events -->
+  <section id="power">
+    <div class="two">
+      <div class="card" style="flex: 999 1 560px">
+        <h2 style="font-size: 22px">Power of each worker</h2>
+        <p class="sec-note" style="margin: 6px 0 14px">The simulator plans every worker's power from the seed: groups A, B and C lose the grid at different times, batteries drain, and machines crash at random. Left of the white line is the past, the faded part on the right is what is coming. Diamonds mark work moved early.</p>
+        <div class="scroll"><svg id="power-chart" viewBox="0 0 680 260" role="img" aria-label="Power timeline of each worker: grid, battery or off" style="width: 100%; min-width: 520px; height: auto; display: block"></svg></div>
+      </div>
+      <div class="card" style="flex: 1 1 300px">
+        <h2 style="font-size: 22px">Events</h2>
+        <p class="sec-note" style="margin: 6px 0 14px">Newest first. Times are the simulated clock (hours:minutes since the run started).</p>
+        <ol class="events" id="events"><li class="muted">No events yet.</li></ol>
+      </div>
+    </div>
   </section>
 
   <footer><span>ShedSafe · Parallel and Distributed Computing · Bahria University</span><span>Muhammad Zain Ul Abidin</span></footer>
@@ -460,6 +476,45 @@ function renderTasks(d) {
   setText("queue-text", `${counts.done} done · ${counts.working} being worked on · ${counts.waiting} in the queue`);
 }
 
+function renderPower(d) {
+  const p = d.power, x0 = 78, x1 = 668, span = p.end - p.start;
+  const X = (minute) => (x0 + ((minute - p.start) / span) * (x1 - x0)).toFixed(1);
+  const now = Math.min(p.end, Math.floor(d.sim_minute));
+  const names = Object.keys(p.workers);
+  const rowY = (i) => 18 + i * 40;
+  let svg = '<g font-family="JetBrains Mono, monospace" font-size="12" fill="#B5C2C6">';
+  names.forEach((name, i) => {
+    const w = d.workers.find((x) => x.name === name);
+    svg += `<text x="0" y="${rowY(i) + 15}">W${esc(name.replace(/\D/g, ""))} · ${esc(w ? w.group : "")}</text>`;
+  });
+  svg += "</g>";
+  names.forEach((name, i) => {
+    for (const [a, b, kind] of p.workers[name]) {
+      if (a < now) svg += `<rect x="${X(a)}" y="${rowY(i)}" width="${Math.max(1, X(Math.min(b, now)) - X(a)).toFixed(1)}" height="20" fill="${COLOR[kind]}"/>`;
+      if (b > now) svg += `<rect x="${X(Math.max(a, now))}" y="${rowY(i)}" width="${Math.max(1, X(b) - X(Math.max(a, now))).toFixed(1)}" height="20" fill="${COLOR[kind]}" opacity=".28"/>`;
+    }
+  });
+  for (const [minute, worker] of p.migrations) {
+    const i = names.indexOf(worker);
+    if (i < 0) continue;
+    const cx = Number(X(minute)), cy = rowY(i) + 10;
+    svg += `<path d="M${cx},${cy - 12} L${cx + 8},${cy} L${cx},${cy + 12} L${cx - 8},${cy} Z" fill="${COLOR.moving}" stroke="#0F1719" stroke-width="2"/>`;
+  }
+  const axisY = rowY(names.length) + 4;
+  svg += `<path d="M${x0},${axisY} L${x1},${axisY}" stroke="#2F403F"/><g font-family="JetBrains Mono, monospace" font-size="11" fill="#93A3A8" text-anchor="middle">`;
+  for (let h = Math.ceil(p.start / 60); h * 60 <= p.end; h += 1) svg += `<text x="${X(h * 60)}" y="${axisY + 18}">${h} h</text>`;
+  svg += "</g>";
+  svg += `<path d="M${X(now)},6 L${X(now)},${axisY}" stroke="#E8EEF0" stroke-width="2"/><text x="${X(now)}" y="${axisY + 34}" fill="#E8EEF0" font-family="JetBrains Mono, monospace" font-size="11" text-anchor="middle">now ${clock(now)}</text>`;
+  const chart = $("power-chart");
+  chart.setAttribute("viewBox", `0 0 680 ${axisY + 42}`);
+  setHTML(chart, svg);
+}
+
+function renderEvents(d) {
+  const list = [...d.events].reverse().map((e) => `<li><time>${clock(e.sim_min)}</time><i class="sw" style="background: ${EVENT_COLOR[e.event] || COLOR.idle}"></i><span>${sentence(e)}</span></li>`).join("");
+  setHTML($("events"), list || '<li class="muted">No events yet.</li>');
+}
+
 function render(d) {
   const totalImages = d.tasks.reduce((sum, t) => sum + t.size, 0);
   renderHero(d, totalImages);
@@ -468,6 +523,8 @@ function render(d) {
   renderKpis(d, totalImages);
   renderWorkers(d);
   renderTasks(d);
+  renderPower(d);
+  renderEvents(d);
 }
 
 // Live connection: the master pushes a new snapshot through /stream the moment anything changes.
