@@ -153,7 +153,7 @@
       <div><b>ShedSafe</b><small>Splits. Predicts. Recovers.</small></div>
     </div>
     <nav aria-label="Sections">
-      <a href="#how">How it works</a><a href="#run">The run</a><a href="#workers">Workers</a>
+      <a href="#how">How it works</a><a href="#run">The run</a><a href="#workers">Workers</a><a href="#tasks">Tasks</a>
     </nav>
     <span class="live" id="live" role="status"><i></i><span id="live-text">Connecting…</span></span>
   </header>
@@ -235,6 +235,13 @@
     <div class="sec-head"><h2>Workers</h2><span class="muted" style="font-size: 13px">Each card changes with every heartbeat (every 2 s)</span></div>
     <p class="sec-note">The coloured top edge is the worker's state. The four blocks are its 4 processes: lit while they classify, dashed when the machine has no power.</p>
     <div class="grid" id="worker-cards"></div>
+  </section>
+
+  <!-- Tasks -->
+  <section id="tasks">
+    <div class="sec-head"><h2>Task board</h2><span class="muted" id="queue-text" style="font-size: 13px"></span></div>
+    <p class="sec-note">Every task of the job. In each bar the solid part is saved at the master and the faded part is done but still only in the worker's memory. A dashed blue box is a task that went back to the queue with saved progress: the next worker continues from there instead of starting again.</p>
+    <div class="tasks" id="task-board"></div>
   </section>
 
   <footer><span>ShedSafe · Parallel and Distributed Computing · Bahria University</span><span>Muhammad Zain Ul Abidin</span></footer>
@@ -431,6 +438,28 @@ function renderWorkers(d) {
   while (box.children.length > d.workers.length) box.lastChild.remove();
 }
 
+function renderTasks(d) {
+  const colorOf = Object.fromEntries(d.workers.map((w) => [w.name, COLOR[workerState(w, d.finished)]]));
+  const html = d.tasks.map((t) => {
+    const saved = (100 * t.saved) / t.size, mem = (100 * t.unsaved) / t.size;
+    if (t.status === "done") {
+      return `<div class="task done"><b>T${t.id}</b><div class="tbar"><span style="width: 100%; background: ${COLOR.grid}"></span></div><span class="ts">done · ${short(t.worker)}</span></div>`;
+    }
+    if (t.status === "working") {
+      const c = colorOf[t.worker] || COLOR.grid;
+      return `<div class="task" style="border-color: ${c}"><b>T${t.id}</b><div class="tbar"><span style="width: ${saved}%; background: ${c}"></span><span style="width: ${mem}%; background: ${c}; opacity: .45"></span></div><span class="ts">${short(t.worker)} · ${Math.round(saved + mem)}%</span></div>`;
+    }
+    if (t.saved > 0) {
+      return `<div class="task resume"><b>T${t.id}</b><div class="tbar"><span style="width: ${saved}%; background: ${COLOR.blue}"></span></div><span class="ts">waits · ${fmt(t.saved)} saved</span></div>`;
+    }
+    return `<div class="task"><b class="muted">T${t.id}</b><div class="tbar"></div><span class="ts">in the queue</span></div>`;
+  }).join("");
+  setHTML($("task-board"), html);
+  const counts = { done: 0, working: 0, waiting: 0 };
+  d.tasks.forEach((t) => { counts[t.status] += 1; });
+  setText("queue-text", `${counts.done} done · ${counts.working} being worked on · ${counts.waiting} in the queue`);
+}
+
 function render(d) {
   const totalImages = d.tasks.reduce((sum, t) => sum + t.size, 0);
   renderHero(d, totalImages);
@@ -438,6 +467,7 @@ function render(d) {
   renderSteps(d, totalImages);
   renderKpis(d, totalImages);
   renderWorkers(d);
+  renderTasks(d);
 }
 
 // Live connection: the master pushes a new snapshot through /stream the moment anything changes.
