@@ -241,3 +241,28 @@ def test_dashboard_keeps_only_the_latest_events():
         main.log_event("worker-1", "offline", i)
     events = client.get("/dashboard-data").json()["events"]
     assert len(events) == main.EVENTS_KEPT and events[-1]["task_id"] == main.EVENTS_KEPT + 4
+
+
+def test_every_change_is_pushed_to_the_live_stream_at_once():
+    import asyncio
+
+    client, main, _ = make_client()
+
+    class Browser:  # stands in for the request; closes the stream after three messages
+        def __init__(self):
+            self.messages = 0
+
+        async def is_disconnected(self):
+            return self.messages >= 3
+
+    async def read():
+        browser, versions = Browser(), []
+        async for message in main.snapshots(browser, check_s=0.01, idle_s=60):
+            versions.append(json.loads(message.removeprefix("data: "))["version"])
+            browser.messages += 1
+            if browser.messages < 3:
+                beat(client, "worker-1")  # a heartbeat arrives
+        return versions
+
+    versions = asyncio.run(asyncio.wait_for(read(), timeout=5))
+    assert len(versions) == 3 and versions[0] < versions[1] < versions[2]  # one message per change, no waiting
