@@ -153,7 +153,7 @@
       <div><b>ShedSafe</b><small>Splits. Predicts. Recovers.</small></div>
     </div>
     <nav aria-label="Sections">
-      <a href="#how">How it works</a><a href="#run">The run</a><a href="#workers">Workers</a><a href="#tasks">Tasks</a><a href="#power">Power</a>
+      <a href="#how">How it works</a><a href="#run">The run</a><a href="#workers">Workers</a><a href="#tasks">Tasks</a><a href="#power">Power</a><a href="#results">Results</a>
     </nav>
     <span class="live" id="live" role="status"><i></i><span id="live-text">Connecting…</span></span>
   </header>
@@ -260,6 +260,21 @@
     </div>
   </section>
 
+  <!-- Recorded results -->
+  <section id="results">
+    <div class="sec-head"><h2>How the four strategies did</h2></div>
+    <p class="sec-note">Recorded experiments, not this live run: 24 runs, 3 seeds per strategy and scenario. The same seed gives the same power cuts to every strategy. Mean values from experiments/results.md; the best value in each column is in teal.</p>
+    <div class="two">
+      <div class="card scroll" style="flex: 1 1 440px; padding: 8px">
+        <table class="t"><thead><tr><th style="width: 36%">Normal cuts</th><th style="width: 18%">Time</th><th>Images redone</th></tr></thead><tbody id="tbl-normal"></tbody></table>
+      </div>
+      <div class="card scroll" style="flex: 1 1 440px; padding: 8px">
+        <table class="t"><thead><tr><th style="width: 36%">Heavy cuts</th><th style="width: 18%">Time</th><th>Images redone</th></tr></thead><tbody id="tbl-heavy"></tbody></table>
+      </div>
+    </div>
+    <p class="sec-note" style="margin-top: 14px">Every recorded run labelled all 10,000 images with 0 missing and 0 duplicates (92.39% accuracy). Under heavy cuts S3 was fastest and redid the fewest images. With 3 seeds the gaps between S1, S2 and S3 are a trend, not proof.</p>
+  </section>
+
   <footer><span>ShedSafe · Parallel and Distributed Computing · Bahria University</span><span>Muhammad Zain Ul Abidin</span></footer>
 </div></div>
 
@@ -272,6 +287,11 @@ const BADGE = {
 };
 const CUBE = { done: "#cGrid", grid: "#cGrid", battery: "#cBatt", off: "#cOff", moving: "#cMove", idle: "#cIdle" };
 const ISO = [[90, 300], [200, 355], [310, 380], [420, 355], [530, 300]];  // positions of the five worker cubes
+const RECORDED = {  // mean of 3 seeds, from experiments/results.md
+  normal: [["S0", "no protection", 377, 1393], ["S1", "checkpoints", 463, 213], ["S2", "battery rule", 472, 233], ["S3", "predictor", 365, 303]],
+  heavy: [["S0", "no protection", 525, 2387], ["S1", "checkpoints", 469, 370], ["S2", "battery rule", 406, 517], ["S3", "predictor", 348, 267]],
+};
+const STRAT_COLOR = { S0: COLOR.off, S1: COLOR.blue, S2: COLOR.battery, S3: COLOR.moving };
 const STRAT_NAME = { S0: "no protection", S1: "checkpoints", S2: "battery rule", S3: "predictor" };
 const EVENT_COLOR = { start: COLOR.grid, done: COLOR.grid, back: COLOR.grid, finished: COLOR.grid, checkpoint: COLOR.blue,
   migrate: COLOR.moving, offline: COLOR.off, task_lost: COLOR.off };
@@ -515,6 +535,15 @@ function renderEvents(d) {
   setHTML($("events"), list || '<li class="muted">No events yet.</li>');
 }
 
+function renderRecorded() {
+  for (const [key, rows] of Object.entries(RECORDED)) {
+    const worst = Math.max(...rows.map((r) => r[3])), fastest = Math.min(...rows.map((r) => r[2])), least = Math.min(...rows.map((r) => r[3]));
+    $(`tbl-${key}`).innerHTML = rows.map(([s, name, time, redone]) => `<tr><th scope="row">${s} · ${name}</th>`
+      + `<td class="mono" style="${time === fastest ? "color: var(--teal-l)" : ""}">${time} s</td>`
+      + `<td><div class="cell"><span style="${redone === least ? "color: var(--teal-l)" : ""}">${fmt(redone)}</span><span style="width: ${Math.max(6, (110 * redone) / worst)}px; background: ${STRAT_COLOR[s]}"></span></div></td></tr>`).join("");
+  }
+}
+
 function render(d) {
   const totalImages = d.tasks.reduce((sum, t) => sum + t.size, 0);
   renderHero(d, totalImages);
@@ -551,6 +580,7 @@ function connect() {
 setInterval(() => {
   if (lastMessage && Date.now() - lastMessage > 3000) setLive(false, `No update for ${Math.round((Date.now() - lastMessage) / 1000)} s`);
 }, 1000);
+renderRecorded();
 connect();
 </script>
 </body>
