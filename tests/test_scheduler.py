@@ -200,3 +200,27 @@ def test_dashboard_shows_the_job_and_each_worker():
     assert data["workers"][0]["battery"] == 42
     assert data["workers"][0]["grid_on"] is False
     assert data["workers"][0]["online"] is True
+
+
+def test_dashboard_data_has_events_risk_and_power():
+    client, main, _ = make_client("S2")
+    task = client.post("/tasks/next", json={"worker": "worker-1"}).json()
+    beat(client, "worker-1", battery=10, grid_on=False, task_id=task["task_id"])
+    url = f"/tasks/{task['task_id']}"
+    client.post(url + "/checkpoint", json={"worker": "worker-1", "labels": true_labels(0, 10)})
+    client.post(url + "/release", json={"worker": "worker-1", "labels": true_labels(10, 20)})
+    data = client.get("/dashboard-data").json()
+    assert [e["event"] for e in data["events"]] == ["checkpoint", "migrate"]
+    assert data["workers"][0]["at_risk"] is True  # on battery below 20% under S2
+    assert len(data["migration_marks"]) == 1
+    segments = data["power"]["workers"]["worker-1"]
+    assert segments and all(kind in ("grid", "battery", "off") for _, _, kind in segments)
+    assert segments[0][0] == data["power"]["start"]
+
+
+def test_dashboard_keeps_only_the_latest_events():
+    client, main, _ = make_client()
+    for i in range(main.EVENTS_KEPT + 5):
+        main.log_event("w1", "offline", i)
+    events = client.get("/dashboard-data").json()["events"]
+    assert len(events) == main.EVENTS_KEPT and events[-1]["task_id"] == main.EVENTS_KEPT + 4
