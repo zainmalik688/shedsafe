@@ -227,7 +227,8 @@ The speedup stops at about **1.3×**. This is expected on one laptop: it has **8
 
 | Method | Path | What it does |
 |---|---|---|
-| `GET` | `/` | Live dashboard: job progress and each worker's power, battery, task and risk |
+| `GET` | `/` | Responsive live dashboard: job progress, result integrity, recovery activity and worker status |
+| `GET` | `/dashboard-data` | Dashboard data; refreshes automatically every 2 s |
 | `GET` | `/health` | Says the master is up |
 | `GET` | `/run` | The run settings every worker uses: strategy, seed, scenario, views, start time |
 | `POST` | `/heartbeat` | A worker's battery, grid, CPU and unsaved work; answers `run` or `migrate` |
