@@ -202,36 +202,42 @@ def test_predictor_moves_work_only_when_risk_reaches_the_threshold():
 
 def test_dashboard_shows_the_job_and_each_worker():
     client, _, _ = make_client()
-    beat(client, "worker-<b>", battery=42, grid_on=False)
+    beat(client, "worker-1", battery=42, grid_on=False)
     page = client.get("/").text
-    assert "Cluster overview" in page and "/dashboard-data" in page
-    assert "textContent = worker.name" in page
+    assert "ShedSafe" in page and "/stream" in page and "esc(w.name)" in page  # names are escaped
     data = client.get("/dashboard-data").json()
-    assert data["workers"][0]["name"] == "worker-<b>"
-    assert data["workers"][0]["battery"] == 42
-    assert data["workers"][0]["grid_on"] is False
-    assert data["workers"][0]["online"] is True
+    names = [w["name"] for w in data["workers"]]
+    assert names == ["worker-1", "worker-2", "worker-3", "worker-4", "worker-5"]  # all five, even before a heartbeat
+    first, second = data["workers"][0], data["workers"][1]
+    assert first["seen"] and first["battery"] == 42 and first["grid_on"] is False and first["online"] is True
+    assert first["group"] == "A" and set(first["power_now"]) == {"grid_on", "battery", "online"}
+    assert second["seen"] is False and "battery" not in second
 
 
-def test_dashboard_data_has_events_risk_and_power():
+def test_dashboard_data_has_tasks_events_power_and_rules():
     client, main, _ = make_client("S2")
     task = client.post("/tasks/next", json={"worker": "worker-1"}).json()
-    beat(client, "worker-1", battery=10, grid_on=False, task_id=task["task_id"])
+    beat(client, "worker-1", battery=10, grid_on=False, task_id=task["task_id"], unsaved=7)
     url = f"/tasks/{task['task_id']}"
     client.post(url + "/checkpoint", json={"worker": "worker-1", "labels": true_labels(0, 10)})
+    data = client.get("/dashboard-data").json()
+    assert data["tasks"][0] == {"id": 0, "status": "working", "worker": "worker-1", "size": 100, "saved": 10, "unsaved": 7}
+    assert data["tasks"][1]["status"] == "waiting" and data["tasks"][1]["worker"] is None
+    assert data["workers"][0]["at_risk"] is True  # on battery below 20% under S2
+    assert data["rules"]["low_battery"] == 20 and data["rules"]["threshold"] is None
     client.post(url + "/release", json={"worker": "worker-1", "labels": true_labels(10, 20)})
     data = client.get("/dashboard-data").json()
-    assert [e["event"] for e in data["events"]] == ["checkpoint", "migrate"]
-    assert data["workers"][0]["at_risk"] is True  # on battery below 20% under S2
-    assert len(data["migration_marks"]) == 1
+    assert [e["event"] for e in data["events"]] == ["start", "checkpoint", "migrate"]
+    assert data["tasks"][0]["status"] == "waiting" and data["tasks"][0]["saved"] == 20  # resumes from image 20
+    assert len(data["power"]["migrations"]) == 1
     segments = data["power"]["workers"]["worker-1"]
     assert segments and all(kind in ("grid", "battery", "off") for _, _, kind in segments)
-    assert segments[0][0] == data["power"]["start"]
+    assert segments[0][0] == data["power"]["start"] and segments[-1][1] <= data["power"]["end"]
 
 
 def test_dashboard_keeps_only_the_latest_events():
     client, main, _ = make_client()
     for i in range(main.EVENTS_KEPT + 5):
-        main.log_event("w1", "offline", i)
+        main.log_event("worker-1", "offline", i)
     events = client.get("/dashboard-data").json()["events"]
     assert len(events) == main.EVENTS_KEPT and events[-1]["task_id"] == main.EVENTS_KEPT + 4
