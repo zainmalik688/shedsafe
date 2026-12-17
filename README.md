@@ -75,7 +75,7 @@ Every node is a Docker container, so the whole system runs on **one laptop**.
 | 2 | Checkpoints and strategies S0, S1, S2 | ✅ | S1 and S2 checked on the cluster under heavy cuts; S0 runs in the main batch |
 | 3 | Failure predictor and strategy S3 | ✅ | Logistic regression chosen on validation; test F1 0.64; S3 run 6 times on the cluster |
 | 4 | Experiments (2 scenarios × 4 strategies × 3 seeds, speedup) | ✅ | 24 runs + 5 speedup runs; all images labelled exactly once in every run |
-| 4 | Live dashboard | ✅ | http://127.0.0.1:8100/ reloads every 2 s; tested |
+| 4 | Live dashboard | ✅ | http://127.0.0.1:8100/ updates the moment the master changes (server-sent events); checked on S1 and S3 runs |
 
 **Changes from the proposal:**
 - The CIFAR-10 files come from the official copy on Hugging Face, because the original download server did not respond.
@@ -227,8 +227,9 @@ The speedup stops at about **1.3×**. This is expected on one laptop: it has **8
 
 | Method | Path | What it does |
 |---|---|---|
-| `GET` | `/` | Responsive live dashboard: job progress, result integrity, recovery activity and worker status |
-| `GET` | `/dashboard-data` | Dashboard data; refreshes automatically every 2 s |
+| `GET` | `/` | Live dashboard: the cluster as a 3D picture, how it works, run totals, every worker, every task, each worker’s power, events and the recorded results |
+| `GET` | `/stream` | Live updates for the dashboard (server-sent events): a new snapshot as soon as anything changes, and at least once a second |
+| `GET` | `/dashboard-data` | The same snapshot once, as JSON |
 | `GET` | `/health` | Says the master is up |
 | `GET` | `/run` | The run settings every worker uses: strategy, seed, scenario, views, start time |
 | `POST` | `/heartbeat` | A worker's battery, grid, CPU and unsaved work; answers `run` or `migrate` |
@@ -302,7 +303,7 @@ docker run --rm -v "C:/dev/shedsafe:/work" -w /work python:3.12-slim sh -c "pip 
 $env:STRATEGY="S1"; $env:SCENARIO="normal"; $env:SEED="0"; $env:VIEWS="40"; $env:RUN_NAME="my-run"; docker compose up --build
 ```
 
-**3. Watch it live** at http://127.0.0.1:8100/ and see the result at http://127.0.0.1:8100/status or in `data/logs/my-run/summary.json`.
+**3. Watch it live** at http://127.0.0.1:8100/ (the page explains every part and updates the moment the master changes) and see the result at http://127.0.0.1:8100/status or in `data/logs/my-run/summary.json`.
 
 **4. Stop the cluster:**
 
@@ -353,6 +354,7 @@ docker run --rm -v "C:/dev/shedsafe:/work" -w /work python:3.12-slim sh -c "pip 
 | The master could not start | Port 8000 was already used by another program | The master uses port 8100 on the laptop |
 | The whole job finished in 9 seconds | 10,000 small images are quick to classify | Each image is classified 40 times (shifted, mirrored) and averaged, so a run lasts about 6 minutes |
 | The batch stopped overnight | The laptop was shut down, which stopped Docker | The runner skips finished runs, so it was started again and went on from run 14 |
+| After a finished job every worker showed as offline | The workers exit when the job is done, so their heartbeats stop | The master stops checking for silent workers once every task is done |
 | Strategy S1 never saved a checkpoint | A 100-image task finished in about 18 s, before the 20 s checkpoint | Tasks of 500 images (about 75 s), so S1 saves 3 to 4 times per task |
 
 ---
