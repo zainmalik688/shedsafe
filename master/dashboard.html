@@ -153,7 +153,7 @@
       <div><b>ShedSafe</b><small>Splits. Predicts. Recovers.</small></div>
     </div>
     <nav aria-label="Sections">
-      <a href="#how">How it works</a><a href="#run">The run</a>
+      <a href="#how">How it works</a><a href="#run">The run</a><a href="#workers">Workers</a>
     </nav>
     <span class="live" id="live" role="status"><i></i><span id="live-text">Connecting…</span></span>
   </header>
@@ -228,6 +228,13 @@
       <div class="card kpi"><div class="label">Checkpoints saved</div><div class="big" id="k-ckpt" style="color: var(--blue-l)">0</div><div class="sub" id="k-ckpt-sub">only strategy S1 saves checkpoints</div></div>
       <div class="card kpi"><div class="label">Time · accuracy</div><div class="big" id="k-time">0 s</div><div class="sub" id="k-time-sub">Accuracy is shown when all tasks are done</div></div>
     </div>
+  </section>
+
+  <!-- Workers -->
+  <section id="workers">
+    <div class="sec-head"><h2>Workers</h2><span class="muted" style="font-size: 13px">Each card changes with every heartbeat (every 2 s)</span></div>
+    <p class="sec-note">The coloured top edge is the worker's state. The four blocks are its 4 processes: lit while they classify, dashed when the machine has no power.</p>
+    <div class="grid" id="worker-cards"></div>
   </section>
 
   <footer><span>ShedSafe · Parallel and Distributed Computing · Bahria University</span><span>Muhammad Zain Ul Abidin</span></footer>
@@ -368,12 +375,69 @@ function renderKpis(d, totalImages) {
   setText("run-settings", `seed ${d.seed} · ${d.views} view${d.views === 1 ? "" : "s"} per image · ${d.workers.length} workers × 4 processes`);
 }
 
+function workerCard(w, d) {
+  const s = workerState(w, d.finished);
+  const [badge, badgeBg, badgeFg] = BADGE[s];
+  const color = COLOR[s];
+  const busy = !d.finished && w.online && w.task_id != null;
+  const procs = Array.from({ length: 4 }, () => (w.seen && !w.online)
+    ? '<span style="border: 1px dashed #5A3A35"></span>'
+    : `<span style="background: ${busy ? color : "#2A3638"}"></span>`).join("");
+  let say;
+  if (!w.seen) {
+    say = "Has not sent a heartbeat yet.";
+  } else if (d.finished) {
+    say = `Job finished. ${fmt(w.tasks_done)} task${w.tasks_done === 1 ? "" : "s"} were done here.`;
+  } else if (!w.online) {
+    say = `<span style="color: var(--coral-l)">Offline. ${esc(offlineReason(w))}</span>`;
+  } else if (s === "moving") {
+    say = busy ? `<span style="color: var(--violet-l)">Handing task ${esc(w.task_id)} back before its power fails.</span>`
+      : '<span style="color: var(--violet-l)">At risk, so it gets no new task until it is safe.</span>';
+  } else if (busy) {
+    const task = d.tasks.find((t) => t.id === w.task_id);
+    const doneHere = task ? task.saved + task.unsaved : 0;
+    say = `Task ${esc(w.task_id)}: ${fmt(doneHere)} of ${fmt(task ? task.size : 0)} images done, ${fmt(w.unsaved)} not saved yet.`;
+  } else {
+    say = "Waiting for the next task.";
+  }
+  let risk = "";
+  if (w.seen && d.rules.threshold != null && w.risk != null) {
+    risk = `<div class="wline"><span>Cut risk (next 30 min)</span><span class="mono">${w.risk.toFixed(2)}</span></div>`
+      + `<div class="meter"><span style="width: ${Math.min(100, 100 * w.risk)}%; background: ${w.risk >= d.rules.threshold ? COLOR.moving : "#5C6F74"}"></span><i style="left: ${100 * d.rules.threshold}%" title="threshold"></i></div>`;
+  }
+  const battery = w.seen ? Math.round(w.battery) : 0;
+  const batteryNote = !w.seen ? "" : w.grid_on ? "grid on" : "grid off";
+  const lowMark = d.rules.low_battery != null ? `<i style="left: ${d.rules.low_battery}%" title="${d.rules.low_battery}% battery rule"></i>` : "";
+  const heartbeat = !w.seen ? "no heartbeat yet" : `heartbeat ${w.last_heartbeat_s.toFixed(1)} s ago`;
+  const cpu = w.seen ? ` · CPU ${Math.round(100 * w.cpu)}%` : "";
+  return `<div class="card wcard" style="border-top-color: ${color}">
+    <div class="wtop"><span class="wname">${esc(w.name)}</span><span class="badge" style="background: ${badgeBg}; color: ${badgeFg}">${badge}</span></div>
+    <div class="wline"><span>Battery ${w.seen ? battery + "%" : "–"}</span><span>${batteryNote}</span></div>
+    <div class="meter"><span style="width: ${battery}%; background: ${w.grid_on ? COLOR.grid : COLOR.battery}"></span>${lowMark}</div>
+    ${risk}
+    <div class="procs" aria-label="${busy ? "4 processes classifying" : "processes not busy"}">${procs}</div>
+    <div class="say">${say}</div>
+    <div class="stats"><span>Group ${esc(w.group || "–")} · ${fmt(w.tasks_done)} tasks done${cpu}</span><span>${heartbeat}</span></div>
+  </div>`;
+}
+
+function renderWorkers(d) {
+  const box = $("worker-cards");
+  d.workers.forEach((w, i) => {
+    let card = box.children[i];
+    if (!card) { card = document.createElement("div"); box.appendChild(card); }
+    setHTML(card, workerCard(w, d));
+  });
+  while (box.children.length > d.workers.length) box.lastChild.remove();
+}
+
 function render(d) {
   const totalImages = d.tasks.reduce((sum, t) => sum + t.size, 0);
   renderHero(d, totalImages);
   renderIso(d);
   renderSteps(d, totalImages);
   renderKpis(d, totalImages);
+  renderWorkers(d);
 }
 
 // Live connection: the master pushes a new snapshot through /stream the moment anything changes.
