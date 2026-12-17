@@ -76,6 +76,7 @@ def reset(total_images, task_size, true_labels=None, strategy=STRATEGY, log_dir=
         counts={"lost_images": 0, "checkpoints": 0, "checkpoint_images": 0, "offline_events": 0},
         migrations=[],  # (simulated minute, worker)
         events=[],  # the latest events, newest last, for the dashboard
+        version=0,  # goes up on every change, so the live stream knows when to send
         timelines={n: build_timeline(n, SEED, SCENARIO, TIMELINE_MINUTES) for n in range(1, 6)},
     )
     for name, header in (("heartbeats.csv", ["real_s", "sim_min", "worker", "battery", "grid_on", "cpu", "delay_s",
@@ -95,10 +96,21 @@ def log_row(name, row):
         csv.writer(f).writerow(list(now_times()) + row)
 
 
+def changed():
+    state["version"] += 1
+
+
+def note(worker, event, task_id="", images=0):
+    """Add an event to the dashboard feed (not to events.csv)."""
+    real_s, sim_min = now_times()
+    state["events"] = (state["events"] + [{"real_s": real_s, "sim_min": sim_min, "worker": worker, "event": event,
+                                           "task_id": task_id, "images": images}])[-EVENTS_KEPT:]
+    changed()
+
+
 def log_event(worker, event, task_id="", images=0):
     log_row("events.csv", [worker, event, task_id, images])
-    state["events"] = (state["events"] + [{"sim_min": now_times()[1], "worker": worker, "event": event,
-                                           "task_id": task_id, "images": images}])[-EVENTS_KEPT:]
+    note(worker, event, task_id, images)
 
 
 def should_migrate(info):
@@ -203,6 +215,7 @@ def heartbeat(body: Heartbeat):
                                    "" if body.task_id is None else body.task_id, body.unsaved,
                                    "" if risk is None else round(risk, 4)])
         migrate = should_migrate(info) and body.task_id is not None and state["job"].owns(body.task_id, body.worker)
+        changed()
         return {"action": "migrate" if migrate else "run"}
 
 
