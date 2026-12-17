@@ -1,4 +1,5 @@
 """Master node: hands out tasks, watches worker heartbeats and applies the recovery strategy."""
+import asyncio
 import csv
 import json
 import os
@@ -10,8 +11,8 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import numpy as np
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "simulator"))
@@ -39,6 +40,8 @@ TIMELINE_MINUTES = 48 * 60
 STRATEGIES = ("S0", "S1", "S2", "S3")
 EVENTS_KEPT = 40  # latest events shown on the dashboard
 POWER_PAST_MIN, POWER_AHEAD_MIN = 4 * 60, 2 * 60  # the dashboard power chart: 4 hours back, 2 ahead
+STREAM_CHECK_S = 0.05  # the live stream looks for changes this often
+STREAM_IDLE_S = 1  # and sends anyway after this long, so clocks keep moving
 
 lock = threading.Lock()  # FastAPI runs the endpoints in a thread pool
 state = {}
@@ -420,6 +423,23 @@ def dashboard_data():
                       "threshold": state["predictor"]["threshold"] if state["predictor"] else None},
         }
 
+
+async def snapshots(request, check_s=STREAM_CHECK_S, idle_s=STREAM_IDLE_S):
+    """Server-sent events: a new snapshot as soon as anything changes, and at least once a second."""
+    sent, last = None, 0.0
+    while not await request.is_disconnected():
+        if state["version"] != sent or time.monotonic() - last >= idle_s:
+            data = dashboard_data()
+            sent, last = data["version"], time.monotonic()
+            yield f"data: {json.dumps(data)}\n\n"
+        await asyncio.sleep(check_s)
+
+
+@app.get("/stream")
+def stream(request: Request):
+    """Live updates for the dashboard."""
+    return StreamingResponse(snapshots(request), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 @app.get("/status")
